@@ -600,11 +600,15 @@ moviesRouter.get('/api/liftw', async (c: Context) => {
     }
 
     const isTv = canonicalType === 'tv';
-    // Максимальное время жизни кэша: 90 дней для фильмов, 30 дней для сериалов с автоматической ротацией
-    const cacheTtl = isTv ? 2592000 : 7776000;
+    // TV: short 30m edge TTL so fresh episodes of ongoing series reach clients promptly;
+    // Movies: 90 days (static content). stale-while-revalidate keeps TV responses instant
+    // at the edge while a background refresh runs after expiry.
+    const cacheTtl = isTv ? 1800 : 7776000;
 
     const resHeaders: Record<string, string> = {
-      'Cache-Control': `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}`,
+      'Cache-Control': isTv
+        ? `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}, stale-while-revalidate=300`
+        : `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}`,
       'Access-Control-Allow-Origin': '*',
     };
 

@@ -59,7 +59,8 @@ export const getTmdbKey = (c: Context<AppEnv>): string => {
 
 // Edge-cache namespace. Bump to instantly orphan stale pre-deploy entries
 // cv8: Ranked Best-Match scoring, alphabet sanitization and cache purge for substituted series
-const EDGE_CACHE_NS = 'cv8';
+// cv9: Orphans pre-deploy TV entries frozen at 30-day s-maxage (episode lists never refreshed)
+const EDGE_CACHE_NS = 'cv9';
 
 /**
  * Формирование канонического ключа Cloudflare Edge Cache с версионированием пространства

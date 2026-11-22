@@ -569,7 +569,7 @@ export function useApi() {
                     liftw_id: cached.liftw_id,
                     episodes: cached.episodes || tmdbDetails.episodes,
                   };
-                  clientCache.set(cacheKey, mergedDetails, 0);
+                  clientCache.set(cacheKey, mergedDetails, type === 'tv' ? 3600 : 0);
                   if (typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('movie_enriched', {
                       detail: {
@@ -670,7 +670,9 @@ export function useApi() {
                         liftw_id: liftwId,
                         episodes: lData.episodes || tmdbDetails.episodes,
                       };
-                      clientCache.set(cacheKey, mergedDetails, 0);
+                      // TV details embed the donor episode tree — cap TTL to 1h so new
+                      // episodes of ongoing series surface; Movies: 7d (default cap for 0)
+                      clientCache.set(cacheKey, mergedDetails, resolvedType === 'tv' ? 3600 : 0);
 
                       if (typeof window !== 'undefined') {
                         window.dispatchEvent(new CustomEvent('movie_enriched', {

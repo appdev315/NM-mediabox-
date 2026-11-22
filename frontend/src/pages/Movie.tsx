@@ -25,6 +25,10 @@ import { prewarmStream, inFlightStreamMap } from '../utils/streamPreloader';
 import { getAvailability, setAvailability, useAvailabilityVersion } from '../utils/availability';
 import { sortNumericKeys, buildLiftwQuery, isRussianOrigin, isNonRussianLang } from '../utils/mediaUtils';
 
+// Throttle for TV stale-while-revalidate episode refreshes: at most one background
+// refetch per stream per 5 minutes within a session (prewarm already hits the network)
+const tvRevalidateThrottle = new Map<string, number>();
+
 export function Movie() {
   const { id } = useParams();
   useViewportExpand([id]);
@@ -416,7 +420,7 @@ export function Movie() {
         if (isFatalNotFound && iframeUrl === sources[0]?.url) {
           console.log('[PlayerFallback] Fatal stream not-found signal received, purging dead stream from cache and triggering self-healing...');
           if (id) {
-            clientCache.remove(`liftw_stream_v3_${id}_${mediaType}`);
+            clientCache.remove(`liftw_stream_v4_${id}_${mediaType}`);
           }
           setContentUnavailable(true);
           try {
@@ -611,7 +615,7 @@ export function Movie() {
         trackOpen(resolvedType === 'tv' ? 'series' : 'movie', d?.title || d?.name || '', id);
 
         // Instant check in clientCache for stream and episodes
-        const streamCacheKey = `liftw_stream_v3_${id}_${resolvedType}`;
+        const streamCacheKey = `liftw_stream_v4_${id}_${resolvedType}`;
         const cachedStream = clientCache.get<any>(streamCacheKey);
         if (cachedStream?.episodes && isMounted) {
           setLiftwEpisodes(cachedStream.episodes);
@@ -846,7 +850,7 @@ export function Movie() {
       const liftwQuery = new URLSearchParams(baseQuery);
       if (forceRefresh) {
         if (id) {
-          clientCache.remove(`liftw_stream_v3_${id}_${mediaType}`);
+          clientCache.remove(`liftw_stream_v4_${id}_${mediaType}`);
         }
         liftwQuery.append('bypass_cache', 'true');
       }
@@ -886,7 +890,7 @@ export function Movie() {
       // 2. Fetch liftw asynchronously (Primary Player — Priority #1, 1080p)
       const fetchLiftw = async () => {
         try {
-          const streamCacheKey = `liftw_stream_v3_${id}_${mediaType}`;
+          const streamCacheKey = `liftw_stream_v4_${id}_${mediaType}`;
           const queryStr = liftwQuery.toString();
 
         // Instant 0ms read from client cache
@@ -895,6 +899,9 @@ export function Movie() {
           clientCache.remove(streamCacheKey);
           liftwData = null;
         }
+        // True when liftwData came straight from the network (cold path) —
+        // its episode tree is already fresh and must not be re-fetched by SWR
+        let fetchedFromNetwork = false;
 
         // Instant check: if movie details already carry verified iframe from fast-path, use it immediately (0ms)
         if (!liftwData && !forceRefresh && (movie as any)?.iframe) {
@@ -904,7 +911,8 @@ export function Movie() {
             liftwId: (movie as any).liftw_id,
             liftwType: (movie as any).liftwType,
           };
-          clientCache.set(streamCacheKey, liftwData, mediaType === 'tv' ? 86400 : 2592000);
+          // TV: 30m TTL so stale episode trees are not frozen; Movies: 30d
+          clientCache.set(streamCacheKey, liftwData, mediaType === 'tv' ? 1800 : 2592000);
         }
 
         // If not cached, connect to in-flight prewarm stream if running
@@ -912,26 +920,28 @@ export function Movie() {
           liftwData = await inFlightStreamMap.get(streamCacheKey);
         }
 
-        if (!liftwData) {
-          const tryFetchLiftw = async (baseUrl: string, timeoutMs: number) => {
-            const timeoutCtrl = new AbortController();
-            const timeoutId = setTimeout(() => timeoutCtrl.abort(), timeoutMs);
-            try {
-              const res = await fetchWithRetry(`${baseUrl}/liftw?${queryStr}`, {
-                maxRetries: 1,
-                baseDelayMs: 200,
-                maxDelayMs: 600,
-                signal: timeoutCtrl.signal,
-              });
-              clearTimeout(timeoutId);
-              if (!res.ok) return null;
-              return await res.json();
-            } catch (_) {
-              clearTimeout(timeoutId);
-              return null;
-            }
-          };
+        // Shared network fetcher (used by the cold path below AND by the TV
+        // stale-while-revalidate refresh after a cache hit)
+        const tryFetchLiftw = async (baseUrl: string, timeoutMs: number) => {
+          const timeoutCtrl = new AbortController();
+          const timeoutId = setTimeout(() => timeoutCtrl.abort(), timeoutMs);
+          try {
+            const res = await fetchWithRetry(`${baseUrl}/liftw?${queryStr}`, {
+              maxRetries: 1,
+              baseDelayMs: 200,
+              maxDelayMs: 600,
+              signal: timeoutCtrl.signal,
+            });
+            clearTimeout(timeoutId);
+            if (!res.ok) return null;
+            return await res.json();
+          } catch (_) {
+            clearTimeout(timeoutId);
+            return null;
+          }
+        };
 
+        if (!liftwData) {
           try {
             // 1. Query Cloudflare Edge Cache first (primary edge, 0 redundant backend hits)
             liftwData = await tryFetchLiftw(CF_API_BASE, 8500);
@@ -942,6 +952,9 @@ export function Movie() {
               if (hfData && hfData.iframe) {
                 liftwData = hfData;
               }
+            }
+            if (liftwData && liftwData.iframe) {
+              fetchedFromNetwork = true;
             }
 
             if (liftwData && liftwData.iframe) {
@@ -956,6 +969,33 @@ export function Movie() {
           } catch (e) {
             console.error("Liftw fetch failed", e);
             reportPlaybackError('liftw_fetch_failed');
+          }
+        }
+
+        // Stale-while-revalidate for TV: the cached descriptor (fast-path / prewarm /
+        // clientCache) is served instantly above, but its episode tree may be stale.
+        // Refetch in the background, update state + cache when fresh data arrives.
+        if (liftwData && mediaType === 'tv' && !forceRefresh && !fetchedFromNetwork && !inFlightStreamMap.has(streamCacheKey)) {
+          const now = Date.now();
+          const lastRevalidate = tvRevalidateThrottle.get(streamCacheKey) || 0;
+          // Skip when the cached descriptor was written seconds ago (e.g. by a
+          // just-finished prewarm) — its episode tree is already fresh
+          if (now - lastRevalidate > 5 * 60 * 1000 && clientCache.getEntryAgeMs(streamCacheKey) > 60 * 1000) {
+            tvRevalidateThrottle.set(streamCacheKey, now);
+            (async () => {
+              try {
+                const fresh = await tryFetchLiftw(CF_API_BASE, 8500);
+                if (fresh && fresh.iframe && isMountedRef.current) {
+                  const isOngoing = (movie as any)?.status === 'Returning Series' || (movie as any)?.in_production;
+                  clientCache.set(streamCacheKey, fresh, isOngoing ? 1800 : 86400);
+                  if (fresh.episodes && isMountedRef.current) {
+                    setLiftwEpisodes(fresh.episodes);
+                    // Purge the details cache too: it may embed the stale episode tree
+                    clientCache.remove(`movie_details_v4_${mediaType}_${id}_${language}`);
+                  }
+                }
+              } catch (_) {}
+            })();
           }
         }
 
@@ -1371,6 +1411,19 @@ export function Movie() {
                           activeEpisodeRef.current = e;
                           setActiveSeason(s);
                           setActiveEpisode(e);
+                          // The donor player may navigate to an episode that is absent
+                          // from the stale local tree (its own '>'|' control sees live
+                          // donor data). Append it so the button list matches, and
+                          // invalidate the frozen stream+details caches so the next
+                          // open refetches the full tree from the network.
+                          if (id && mediaType === 'tv' && liftwEpisodes && Array.isArray(liftwEpisodes[s])) {
+                            const seasonList = liftwEpisodes[s].map((ep: any) => String(ep));
+                            if (!seasonList.includes(String(e))) {
+                              setLiftwEpisodes({ ...liftwEpisodes, [s]: [...seasonList, String(e)] });
+                              clientCache.remove(`liftw_stream_v4_${id}_${mediaType}`);
+                              clientCache.remove(`movie_details_v4_${mediaType}_${id}_${language}`);
+                            }
+                          }
                         }}
                       />
                     </div>

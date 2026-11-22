@@ -861,7 +861,7 @@ export function MediaBoxTvPlayer({
   useEffect(() => {
     let isCancelled = false;
     const { currentItem } = scheduleState;
-    const cacheKey = `liftw_stream_v3_${currentItem.id}_${currentItem.type}`;
+    const cacheKey = `liftw_stream_v4_${currentItem.id}_${currentItem.type}`;
     const minRealisticSec = currentItem.type === 'tv' ? 300 : 1500;
 
     const loadStream = async (bypassCache = false) => {

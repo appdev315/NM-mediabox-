@@ -55,7 +55,7 @@ export function prewarmStream(
 
   const rawType = item.type || 'movie';
   const resolvedType = (rawType === 'series' || rawType === 'tv') ? 'tv' : 'movie';
-  const streamCacheKey = `liftw_stream_v3_${id}_${resolvedType}`;
+  const streamCacheKey = `liftw_stream_v4_${id}_${resolvedType}`;
 
   // 1. Instant check in clientCache
   const cached = clientCache.get<any>(streamCacheKey);
@@ -125,8 +125,8 @@ export function prewarmStream(
       } catch (_) {}
 
       if (data && data.iframe) {
-        // Долговечный кеш дескрипторов стрима для фильмов и сериалов: 90 дней (7776000 сек)
-        const ttlSeconds = 7776000;
+        // TV: 30m TTL so ongoing episode lists stay fresh; Movies: 90 days (static descriptors)
+        const ttlSeconds = resolvedType === 'tv' ? 1800 : 7776000;
         clientCache.set(streamCacheKey, data, ttlSeconds);
         setAvailability(resolvedType, id, 'available');
       }

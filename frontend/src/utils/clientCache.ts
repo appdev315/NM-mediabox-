@@ -217,6 +217,19 @@ export const clientCache = {
     return null;
   },
 
+  /**
+   * Age of the cached entry in ms based on its last write timestamp.
+   * Number.POSITIVE_INFINITY when unknown (localStorage-hydrated stream
+   * descriptors carry no updatedAt) or absent — callers treat it as stale.
+   */
+  getEntryAgeMs(key: string): number {
+    const entry = memoryCache.get(CACHE_PREFIX + key);
+    if (entry && typeof entry.updatedAt === 'number' && entry.updatedAt > 0) {
+      return Date.now() - entry.updatedAt;
+    }
+    return Number.POSITIVE_INFINITY;
+  },
+
   async getAsync<T>(key: string): Promise<T | null> {
     const fullKey = CACHE_PREFIX + key;
     const now = Date.now();
