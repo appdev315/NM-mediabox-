@@ -176,9 +176,11 @@ export function Favorites() {
               className="flex flex-col gap-2 cursor-pointer group relative"
             >
               <div className="relative overflow-hidden rounded-xl shadow-lg transition-transform duration-300 group-hover:shadow-2xl aspect-[2/3] bg-[var(--hint-color)]">
-                <img 
-                  src={item.poster} 
-                  alt={item.title} 
+                <img
+                  src={item.poster}
+                  alt={item.title}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover"
                   onError={(e) => {
                     e.currentTarget.onerror = null;

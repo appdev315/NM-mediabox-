@@ -687,10 +687,6 @@ export function isNonRussianLang(lang: string): boolean {
 }
 
 // Edge-cache namespace. Bump to instantly orphan stale pre-deploy entries
-// cv8: Ranked Best-Match scoring, alphabet sanitization and cache purge for substituted series
-const EDGE_CACHE_NS = 'cv8';
-
-
 // --- DIRECT LIFTW CATALOG SEARCH ---
 moviesRouter.get('/api/search/liftw', async (c: Context) => {
   const query = (c.req.query('q') || c.req.query('query') || '').trim();
@@ -711,34 +707,59 @@ moviesRouter.get('/api/search/liftw', async (c: Context) => {
   } catch (_) {}
 
   try {
-    // 1. Формирование пула поисковых кандидатов (исходный запрос + фонемные эвристики)
-    const searchCandidates = new Set<string>([query]);
+    // 1. Формирование пула поисковых кандидатов (исходный запрос + вариации)
+    const searchCandidates = new Set<string>();
+    const trimmedQuery = query.trim();
+    searchCandidates.add(trimmedQuery);
+
+    // Удаление года выпуска из поисковой строки ("Бэтмен 2022" -> "Бэтмен")
+    const cleanNoYear = trimmedQuery.replace(/(?:^|\s+)[\(\[\{]?(?:19|20)\d\d[\)\]\}]?(?:\s*(?:года|год|г\.|г))?(?:\s+|$)/gi, ' ').trim();
+    if (cleanNoYear && cleanNoYear !== trimmedQuery) {
+      searchCandidates.add(cleanNoYear);
+    }
+
+    // Дефисы и пунктуация ("Человек-паук" <-> "Человек паук")
+    if (trimmedQuery.includes('-')) {
+      searchCandidates.add(trimmedQuery.replace(/-/g, ' ').replace(/\s+/g, ' ').trim());
+    }
 
     // Фонемная адаптация частых запросов для дорам и зарубежного кино (Doctor -> Доктор, X -> Икс)
-    if (/doctor/i.test(query)) {
-      searchCandidates.add(query.replace(/doctor/gi, 'Доктор'));
-      if (/\bx\b/i.test(query)) {
-        searchCandidates.add(query.replace(/doctor/gi, 'Доктор').replace(/\bx\b/gi, 'Икс'));
+    if (/doctor/i.test(trimmedQuery)) {
+      searchCandidates.add(trimmedQuery.replace(/doctor/gi, 'Доктор'));
+      if (/\bx\b/i.test(trimmedQuery)) {
+        searchCandidates.add(trimmedQuery.replace(/doctor/gi, 'Доктор').replace(/\bx\b/gi, 'Икс'));
       }
     }
 
-    // 2. Интеллектуальное обогащение через TMDB Multi-Search при наличии латиницы в запросе
+    // 2. Интеллектуальное обогащение через TMDB Multi-Search для нахождения канонических тайтлов и фильмов актеров/режиссеров
     const tmdbKey = getTmdbKey(c);
-    if (tmdbKey && /[a-zA-Z]/.test(query)) {
+    if (tmdbKey && trimmedQuery.length >= 2) {
       try {
-        const tmdbUrl = `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(query)}&language=ru-RU`;
+        const tmdbUrl = `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(cleanNoYear || trimmedQuery)}&language=ru-RU`;
         const tmdbRes = await fetch(tmdbUrl, {
           headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(3000),
+          signal: AbortSignal.timeout(3500),
         });
         if (tmdbRes.ok) {
           const tmdbData = await tmdbRes.json() as { results?: any[] };
-          for (const it of (tmdbData.results || []).slice(0, 5)) {
-            if (it.media_type === 'person') continue;
+          for (const it of (tmdbData.results || []).slice(0, 6)) {
+            // Если запрос совпал с актёром / персоной (например, "Том Круз", "Стэйтем", "Нолан"),
+            // извлекаем топовые фильмы из known_for для поиска на Liftw
+            if (it.media_type === 'person') {
+              for (const kf of (it.known_for || []).slice(0, 4)) {
+                const kfTitle = kf.title || kf.name;
+                if (kfTitle && typeof kfTitle === 'string') {
+                  searchCandidates.add(kfTitle.trim());
+                }
+              }
+              continue;
+            }
             const candTitle = it.title || it.name;
-            // Извлекаем только локализованные кириллические названия
-            if (candTitle && typeof candTitle === 'string' && /[а-яА-ЯёЁ]/.test(candTitle)) {
+            if (candTitle && typeof candTitle === 'string') {
               searchCandidates.add(candTitle.trim());
+            }
+            if (it.original_title && typeof it.original_title === 'string' && it.original_title !== candTitle) {
+              searchCandidates.add(it.original_title.trim());
             }
           }
         }
@@ -747,13 +768,13 @@ moviesRouter.get('/api/search/liftw', async (c: Context) => {
       }
     }
 
-    // 3. Параллельный опрос донора Liftw по топ-4 кандидатам
-    const candidateList = Array.from(searchCandidates).slice(0, 4);
+    // 3. Параллельный опрос донора Liftw по топ-6 кандидатам
+    const candidateList = Array.from(searchCandidates).slice(0, 6);
     const fetchPromises = candidateList.map(async (cand) => {
       try {
         const res = await fetch(`https://api.liftw.ws/search?q=${encodeURIComponent(cand)}`, {
           headers: LIFTW_HEADERS,
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(5000),
         });
         if (!res.ok) return [];
         const data = await res.json() as { items?: any[] };
@@ -805,14 +826,20 @@ moviesRouter.get('/api/search/liftw', async (c: Context) => {
       .filter(Boolean)
       .filter((it: any) => !isNonRussianLang(lang) || !isRussianOrigin(it));
 
+    const cacheHeader = results.length > 0
+      ? 'public, max-age=1800, s-maxage=3600'
+      : 'no-store, no-cache, must-revalidate';
+
     const response = c.json({ results }, 200, {
-      'Cache-Control': 'public, max-age=1800, s-maxage=3600',
+      'Cache-Control': cacheHeader,
       'Access-Control-Allow-Origin': '*',
     });
 
-    try {
-      safeWaitUntil(c, edgeCache.put(cacheReq, response.clone()));
-    } catch (_) {}
+    if (results.length > 0) {
+      try {
+        safeWaitUntil(c, edgeCache.put(cacheReq, response.clone()));
+      } catch (_) {}
+    }
 
     return response;
   } catch (err: any) {

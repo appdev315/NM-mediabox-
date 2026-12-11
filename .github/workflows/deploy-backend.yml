@@ -11,7 +11,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -23,6 +23,10 @@ jobs:
           mkdir -p /tmp/hf-deploy
           cp -r backend/. /tmp/hf-deploy/
           cd /tmp/hf-deploy
+          # Явное исключение секретов: HF Space публичен, а единственной
+          # защитой раньше был backend/.gitignore внутри копируемого дерева.
+          rm -f .env backend/.env
+          rm -rf .wrangler node_modules
           
           # Initialize fresh git repository
           git init

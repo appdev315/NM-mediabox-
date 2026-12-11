@@ -248,6 +248,36 @@ userRouter.get('/history', async (c) => {
   }
 });
 
+// Удаление одной записи истории: без этого клиентское removeHistory нечем
+// синкать в облако — запись воскресала с другого устройства при гидрации.
+userRouter.delete('/history', async (c) => {
+  const user = c.get('tgUser');
+  if (!user) {
+    return c.json({ error: 'Unauthorized: user not found' }, 401);
+  }
+  if (!c.env.DB) {
+    return c.json({ error: 'Database not available' }, 500);
+  }
+  const body = await c.req.json().catch(() => null);
+  const rawId = (body ? extractValidItemId(body) : null) || c.req.query('itemId') || c.req.query('item_id') || null;
+  if (!rawId) {
+    return c.json({ error: 'Item ID is required' }, 400);
+  }
+  const type = String((body as any)?.type || c.req.query('type') || 'movie').trim();
+  if (!ALLOWED_TYPES.includes(type as any)) {
+    return c.json({ error: 'Invalid type' }, 400);
+  }
+  try {
+    await c.env.DB.prepare(
+      `DELETE FROM history WHERE telegram_id = ? AND item_id = ? AND type = ?`
+    ).bind(user.id, String(rawId), type).run();
+    return c.json({ success: true });
+  } catch (e) {
+    console.error('D1 error on delete history item:', e);
+    return c.json({ error: 'Failed to delete history item' }, 500);
+  }
+});
+
 userRouter.delete('/history/all', async (c) => {
   const user = c.get('tgUser');
   if (!user) {

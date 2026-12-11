@@ -19,13 +19,16 @@ let sessionId = '';
 function getSessionId(): string {
   if (sessionId) return sessionId;
   try {
-    const stored = window.localStorage.getItem('mb_session_id');
+    // sessionStorage, а не вечный localStorage: иначе DISTINCT session_id
+    // в аналитике считал устройства за всё время, а не сессии за окно.
+    try { window.localStorage.removeItem('mb_session_id'); } catch (_) {}
+    const stored = window.sessionStorage.getItem('mb_session_id');
     if (stored) {
       sessionId = stored;
       return sessionId;
     }
     sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    window.localStorage.setItem('mb_session_id', sessionId);
+    window.sessionStorage.setItem('mb_session_id', sessionId);
   } catch (e) {
     sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   }

@@ -87,17 +87,34 @@ type LiftwSearchResponse struct {
 }
 
 type LiftwInfoResponse struct {
-	ID        int         `json:"id"`
-	Type      int         `json:"type"`
-	Name      string      `json:"name"`
-	IframeURI string      `json:"iframe_uri"`
-	Episodes  interface{} `json:"episodes"`
+	ID         int         `json:"id"`
+	Type       int         `json:"type"`
+	Name       string      `json:"name"`
+	OriginName string      `json:"origin_name"`
+	Year       int         `json:"year"`
+	Poster     string      `json:"poster"`
+	IframeURI  string      `json:"iframe_uri"`
+	Episodes   interface{} `json:"episodes"`
 }
 
 var (
 	normRegex        = regexp.MustCompile(`[^a-zа-я0-9]`)
 	validScriptRegex = regexp.MustCompile(`^[a-zA-Zа-яА-ЯёЁ0-9\s\-–—_:.,'\"!?+&()/\\#]+$`)
+	// Порт TS stemToken (movies.ts): снятие окончаний прилагательных,
+	// чтобы «итхэвонский» ↔ «итхэвон» не разводили Dice-матч.
+	stemSuffixRegex = regexp.MustCompile(`(овский|евский|инский|ский|ская|ское|ские|ского|скому|ских|скими|ная|ное|ные|ный|ного|ному|ных|ными|того|тому|тая|тое|тые)$`)
 )
+
+func stemToken(w string) string {
+	if len([]rune(w)) <= 4 {
+		return w
+	}
+	stemmed := stemSuffixRegex.ReplaceAllString(w, "")
+	if len([]rune(stemmed)) >= 4 {
+		return stemmed
+	}
+	return w
+}
 
 func normString(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
@@ -127,20 +144,21 @@ func calculateTokenDice(itemWords, candWords []string) float64 {
 	}
 	itemFreq := make(map[string]int, len(itemWords))
 	for _, w := range itemWords {
-		itemFreq[w]++
+		itemFreq[stemToken(w)]++
 	}
 	matches := 0
 	for _, w := range candWords {
-		if itemFreq[w] > 0 {
+		sw := stemToken(w)
+		if itemFreq[sw] > 0 {
 			matches++
-			itemFreq[w]--
+			itemFreq[sw]--
 		}
 	}
 	return float64(2*matches) / float64(len(itemWords)+len(candWords))
 }
 
 // calculateMatchScore оценивает релевантность кандидата донора относительно тайтла (0–110 баллов)
-func calculateMatchScore(item LiftwSearchItem, candidate string, targetYear int) (int, bool) {
+func calculateMatchScore(item LiftwSearchItem, candidate string, targetYear int, relaxedYear bool) (int, bool) {
 	cn := normString(candidate)
 	if cn == "" {
 		return 0, false
@@ -238,6 +256,10 @@ func calculateMatchScore(item LiftwSearchItem, candidate string, targetYear int)
 		yearBonus = 5
 	} else if yearDelta == 2 {
 		yearBonus = 0
+	} else if relaxedYear && isExact && yearDelta <= 10 {
+		// Авто-восстановление сериалов: веб-релиз отстаёт от эфирного на годы,
+		// но точное название не оставляет сомнений (порт TS Step 4).
+		yearBonus = -25
 	} else {
 		// Разница более 2 лет дисквалифицирует совпадение
 		return 0, false
@@ -293,6 +315,28 @@ func expandTitleVariants(cands []string) []string {
 		if !seen[c] {
 			seen[c] = true
 			res = append(res, c)
+		}
+		// Порт TS expandTitleVariants: дефисы, двоеточия, кавычки.
+		if strings.Contains(c, "-") {
+			v := strings.Join(strings.Fields(strings.ReplaceAll(c, "-", " ")), " ")
+			if v != "" && !seen[v] {
+				seen[v] = true
+				res = append(res, v)
+			}
+		}
+		if strings.Contains(c, ":") {
+			v := strings.Join(strings.Fields(strings.ReplaceAll(c, ":", "")), " ")
+			if v != "" && !seen[v] {
+				seen[v] = true
+				res = append(res, v)
+			}
+		}
+		if strings.ContainsAny(c, "«»") {
+			v := strings.Join(strings.Fields(strings.NewReplacer("«", "", "»", "").Replace(c)), " ")
+			if v != "" && !seen[v] {
+				seen[v] = true
+				res = append(res, v)
+			}
 		}
 		if strings.Contains(c, "+") {
 			withPlusRu := strings.TrimSpace(strings.ReplaceAll(c, "+", " плюс"))
@@ -410,7 +454,7 @@ func fetchLiftwData(ctx context.Context, targetUrl string) (*http.Response, stri
 	return nil, "", fmt.Errorf("liftw direct failed: %s", directFailReason)
 }
 
-func searchLiftwCandidates(ctx context.Context, candidates []string, targetYear int, validTypesMap map[int]bool, lastErr *string) *LiftwSearchItem {
+func searchLiftwCandidates(ctx context.Context, candidates []string, targetYear int, validTypesMap map[int]bool, lastErr *string, relaxedYear bool) *LiftwSearchItem {
 	searchLimit := 8
 	if len(candidates) < 8 {
 		searchLimit = len(candidates)
@@ -485,7 +529,7 @@ func searchLiftwCandidates(ctx context.Context, candidates []string, targetYear 
 		}
 
 		for _, candName := range candidates {
-			score, _ := calculateMatchScore(item, candName, targetYear)
+			score, _ := calculateMatchScore(item, candName, targetYear, relaxedYear)
 			if score >= 70 && score > highestScore {
 				highestScore = score
 				found := item
@@ -505,7 +549,7 @@ func searchLiftwCandidates(ctx context.Context, candidates []string, targetYear 
 
 // ResolveLiftw resolves a streaming path for a movie/series and caches it.
 // If bypassCache is true, it ignores the cache and forces a fresh query.
-func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, originalTitle string, bypassCache bool) ([]byte, error) {
+func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, originalTitle, liftwID string, bypassCache bool) ([]byte, error) {
 	cacheKey := fmt.Sprintf("%s|%s|%s|%s|%s|%s", title, yearStr, vType, tmdb, titleRu, originalTitle)
 	var tmdbKey string
 	if tmdb != "" {
@@ -601,8 +645,42 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 		resolveCtx, cancel := context.WithTimeout(ctx, 7500*time.Millisecond)
 		defer cancel()
 
+		// Direct fast-path when liftw_id is known (0ms search, parity with TS movies.ts)
+		if liftwID != "" {
+			if idNum, err := strconv.Atoi(liftwID); err == nil && idNum > 0 {
+				infoUrl := fmt.Sprintf("https://api.liftw.ws/info/%d", idNum)
+				if infoRes, _, infoErr := fetchLiftwData(resolveCtx, infoUrl); infoErr == nil && infoRes != nil {
+					var info LiftwInfoResponse
+					decErr := json.NewDecoder(infoRes.Body).Decode(&info)
+					infoRes.Body.Close()
+					if decErr == nil && strings.HasPrefix(info.IframeURI, "https://") {
+						respMap := map[string]interface{}{
+							"liftwId": info.ID, "liftwType": info.Type, "name": info.Name,
+							"origin_name": info.OriginName, "year": info.Year, "poster": info.Poster,
+							"iframe": info.IframeURI,
+						}
+						if info.Episodes != nil {
+							respMap["episodes"] = info.Episodes
+						}
+						if b, mErr := json.Marshal(respMap); mErr == nil {
+							ttl := 1 * time.Hour
+							if vType == "tv" || vType == "series" {
+								ttl = 30 * time.Minute
+							}
+							cEntry := cacheEntry{data: b, exp: time.Now().Add(ttl)}
+							liftwCache.Store(cacheKey, cEntry)
+							if tmdbKey != "" {
+								liftwCache.Store(tmdbKey, cEntry)
+							}
+							return b, nil
+						}
+					}
+				}
+			}
+		}
+
 		// Fast path: try the exact title without calling TMDB!
-		bestMatch := searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr)
+		bestMatch := searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr, false)
 
 		// Fallback: If not found, fetch TMDB alternative titles and search them
 		if bestMatch == nil && tmdb != "" {
@@ -654,14 +732,24 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 			
 			// Search all candidates with Cyrillic prioritized
 			if len(candidates) > 0 {
-				bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr)
+				bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr, false)
 			}
 		}
 
 		// Fallback: Cross-type match across all categories (1-7) for documentaries, miniseries, and specials
 		if bestMatch == nil && len(candidates) > 0 {
 			allTypesMap := map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true}
-			bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, allTypesMap, &lastErr)
+			bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, allTypesMap, &lastErr, false)
+		}
+
+		// Step 4 (parity TS): авто-восстановление сериалов с расхождением года
+		// эфир/веб — точное название + relaxed year до 10 лет.
+		if bestMatch == nil && isSeries && len(candidates) > 0 {
+			bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr, true)
+			if bestMatch == nil {
+				allTypesMap := map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true}
+				bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, allTypesMap, &lastErr, true)
+			}
 		}
 
 		if bestMatch == nil {
@@ -687,10 +775,13 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 		}
 
 		response := map[string]interface{}{
-			"liftwId":   info.ID,
-			"liftwType": info.Type,
-			"name":      info.Name,
-			"iframe":    info.IframeURI,
+			"liftwId":     info.ID,
+			"liftwType":   info.Type,
+			"name":        info.Name,
+			"origin_name": info.OriginName,
+			"year":        info.Year,
+			"poster":      info.Poster,
+			"iframe":      info.IframeURI,
 		}
 		if info.Episodes != nil {
 			response["episodes"] = info.Episodes
@@ -701,10 +792,15 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 			return nil, fmt.Errorf("failed to marshal response")
 		}
 
-		// Cache the result for 3 hours (increased from 1 hour to support longer cache warming)
+		// Cache TTL parity с HTTP-заголовками: ТВ — 30 мин (свежие серии), кино — 1 час.
+		// Раньше внутренний кэш держал всё 3 часа и обесценивал заголовки.
+		cacheTTL := 1 * time.Hour
+		if isSeries {
+			cacheTTL = 30 * time.Minute
+		}
 		cEntry := cacheEntry{
 			data: responseBytes,
-			exp:  time.Now().Add(3 * time.Hour),
+			exp:  time.Now().Add(cacheTTL),
 		}
 		liftwCache.Store(cacheKey, cEntry)
 		if tmdbKey != "" {
@@ -732,9 +828,14 @@ func LiftwApiHandler(w http.ResponseWriter, r *http.Request) {
 	vType := r.URL.Query().Get("type")
 	tmdb := r.URL.Query().Get("tmdb")
 	bypassCache := r.URL.Query().Get("bypass_cache") == "true"
+	rawLiftwID := r.URL.Query().Get("liftw_id")
+	if rawLiftwID == "" {
+		rawLiftwID = r.URL.Query().Get("liftwId")
+	}
+	liftwID := strings.TrimPrefix(rawLiftwID, "liftw_")
 
-	if title == "" {
-		http.Error(w, `{"error":"Title is required"}`, http.StatusBadRequest)
+	if title == "" && tmdb == "" && liftwID == "" {
+		http.Error(w, `{"error":"Title, tmdb or liftw_id is required"}`, http.StatusBadRequest)
 		return
 	}
 
@@ -747,13 +848,14 @@ func LiftwApiHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := make(chan liftwRes, 1)
 	go func() {
-		data, err := ResolveLiftw(ctx, title, yearStr, vType, tmdb, titleRu, originalTitle, bypassCache)
+		data, err := ResolveLiftw(ctx, title, yearStr, vType, tmdb, titleRu, originalTitle, liftwID, bypassCache)
 		ch <- liftwRes{data: data, err: err}
 	}()
 
 	select {
 	case <-ctx.Done():
-		http.Error(w, `{"error":"exact match not found on liftw"}`, http.StatusNotFound)
+		// Таймаут ≠ «не найдено»: 504, чтобы клиент не записал тайтл в негативный кэш.
+		http.Error(w, `{"error":"liftw resolve timeout"}`, http.StatusGatewayTimeout)
 		return
 	case res := <-ch:
 		if res.err != nil {
@@ -762,7 +864,12 @@ func LiftwApiHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, errMsg), status)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=10800")
+		// Parity с TS: ТВ — 30 мин (свежие серии), кино — 1 час.
+		if vType == "tv" || vType == "series" {
+			w.Header().Set("Cache-Control", "public, max-age=1800, s-maxage=1800, stale-while-revalidate=300")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=3600, s-maxage=3600")
+		}
 		w.Write(res.data)
 	}
 }

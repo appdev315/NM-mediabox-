@@ -446,7 +446,9 @@ const findBestMatchedArtist = (candidates: any[], query: string) => {
     const finalTracks = scoredTracks.slice(0, limit).map(item => item.track);
 
     const response = c.json(finalTracks, 200, {
-      'Cache-Control': 'public, max-age=1800, s-maxage=43200, stale-while-revalidate=3600',
+      // Короткий edge TTL: audioUrl — подписанные ссылки и протухают;
+      // 12ч кэша отдавал мёртвые URL, резолвер при этом рассчитан на 10 мин.
+      'Cache-Control': 'public, max-age=1800, s-maxage=3600, stale-while-revalidate=3600',
       'Access-Control-Allow-Origin': '*',
     });
 

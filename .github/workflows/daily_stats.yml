@@ -14,18 +14,25 @@ jobs:
       - name: Fetch Analytics Stats (Cloudflare D1)
         id: fetch_analytics
         env:
-          STATS_KEY: ${{ secrets.BOT_TOKEN }}
+          # Бэкенд требует ADMIN_API_KEY (verifyAdminAuth), а не токен бота:
+          # с BOT_TOKEN этот запрос всегда получал 401 и блоки аналитики были пусты.
+          STATS_KEY: ${{ secrets.ADMIN_API_KEY }}
         run: |
           ANALYTICS_RESP=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer ${STATS_KEY}" "https://backend.app-dev315.workers.dev/api/analytics/stats?windowHours=24")
           ANA_HTTP=$(echo "$ANALYTICS_RESP" | tail -n1)
           ANA_BODY=$(echo "$ANALYTICS_RESP" | sed '$d')
 
           if [ "$ANA_HTTP" -ne 200 ]; then
+            # Не маскируем поломку под «нет данных»: одна строка предупреждения
+            # в самом отчёте дороже, чем пустой блок.
             echo "DONOR_BLOCK=" >> $GITHUB_ENV
-            echo "ANALYTICS_BLOCK=" >> $GITHUB_ENV
             echo "PLAYBACK_BLOCK=" >> $GITHUB_ENV
             echo "MUSIC_BLOCK=" >> $GITHUB_ENV
+            echo "RADIO_BLOCK=" >> $GITHUB_ENV
             echo "CF_MUSIC=0" >> $GITHUB_ENV
+            echo "ANALYTICS_BLOCK<<EOF" >> $GITHUB_ENV
+            echo -e "\n\n⚠️ <b>Аналитика Cloudflare недоступна (HTTP $ANA_HTTP)</b> — проверьте секреты ADMIN_API_KEY / доступность воркера" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
             exit 0
           fi
 
@@ -122,6 +129,26 @@ jobs:
           echo -e "$MUSIC_BLOCK" >> $GITHUB_ENV
           echo "EOF" >> $GITHUB_ENV
 
+          # Client radio failures from frontend telemetry (раньше блок терялся)
+          RADIO_ERR_TOTAL=$(echo "$ANA_BODY" | jq -r '.radioErrors.total // 0')
+          RADIO_ERR_LIST=""
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            RTITLE=$(echo "$line" | jq -r '.title // "—"' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+            RREASON=$(echo "$line" | jq -r '.reason // "error"')
+            RCNT=$(echo "$line" | jq -r '.count')
+            RADIO_ERR_LIST="${RADIO_ERR_LIST}\n  • ${RTITLE} (${RREASON}) (${RCNT}x)"
+          done < <(echo "$ANA_BODY" | jq -c '.radioErrors.top[]?' | head -5)
+
+          if [ "$RADIO_ERR_TOTAL" -gt 0 ]; then
+            RADIO_BLOCK="\n\n📻 <b>Сбои радио у клиентов:</b> ${RADIO_ERR_TOTAL} шт.${RADIO_ERR_LIST}"
+          else
+            RADIO_BLOCK=""
+          fi
+          echo "RADIO_BLOCK<<EOF" >> $GITHUB_ENV
+          echo -e "$RADIO_BLOCK" >> $GITHUB_ENV
+          echo "EOF" >> $GITHUB_ENV
+
       - name: Fetch Stats from API
         id: fetch_stats
         env:
@@ -192,46 +219,9 @@ jobs:
             echo "EOF" >> $GITHUB_ENV
           fi
 
-          # Client playback failures (cinema) from frontend telemetry
-          PLAY_TOTAL=$(echo "$ANA_BODY" | jq -r '.playbackErrors.total // 0')
-          PLAYBACK_LIST=""
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            PTITLE=$(echo "$line" | jq -r '.title // "—"' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-            PTYPE=$(echo "$line" | jq -r '.type // "?"')
-            PREASON=$(echo "$line" | jq -r '.reason // "error"')
-            PCNT=$(echo "$line" | jq -r '.count')
-            PLAYBACK_LIST="${PLAYBACK_LIST}\n  • ${PTITLE} (${PTYPE} — ${PREASON}) (${PCNT}x)"
-          done < <(echo "$ANA_BODY" | jq -c '.playbackErrors.top[]?' | head -5)
-
-          if [ "$PLAY_TOTAL" -gt 0 ]; then
-            PLAYBACK_BLOCK="\n\n⚠️ <b>Сбои воспроизведения у клиентов (кино):</b> ${PLAY_TOTAL} шт.${PLAYBACK_LIST}"
-          else
-            PLAYBACK_BLOCK=""
-          fi
-          echo "PLAYBACK_BLOCK<<EOF" >> $GITHUB_ENV
-          echo -e "$PLAYBACK_BLOCK" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
-          # Client music failures from frontend telemetry
-          MUSIC_ERR_TOTAL=$(echo "$ANA_BODY" | jq -r '.musicErrors.total // 0')
-          MUSIC_ERR_LIST=""
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            MTITLE=$(echo "$line" | jq -r '.title // "—"' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-            MREASON=$(echo "$line" | jq -r '.reason // "error"')
-            MCNT=$(echo "$line" | jq -r '.count')
-            MUSIC_ERR_LIST="${MUSIC_ERR_LIST}\n  • ${MTITLE} (${MREASON}) (${MCNT}x)"
-          done < <(echo "$ANA_BODY" | jq -c '.musicErrors.top[]?' | head -5)
-
-          if [ "$MUSIC_ERR_TOTAL" -gt 0 ]; then
-            MUSIC_BLOCK="\n\n🎵 <b>Сбои музыки у клиентов:</b> ${MUSIC_ERR_TOTAL} шт.${MUSIC_ERR_LIST}"
-          else
-            MUSIC_BLOCK=""
-          fi
-          echo "MUSIC_BLOCK<<EOF" >> $GITHUB_ENV
-          echo -e "$MUSIC_BLOCK" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          # Блоки playback/music/radio считаются только в fetch_analytics выше:
+          # shell-переменные между шагами не живут, а $GITHUB_ENV из того шага
+          # здесь затирал пустыми значениями уже готовые блоки (дубль удалён).
 
       - name: Fetch Sysadmin Incidents (Cloudflare D1)
         id: fetch_incidents
@@ -250,7 +240,9 @@ jobs:
           INC_BODY=$(echo "$INC_RESP" | sed '$d')
 
           if [ "$INC_HTTP" -ne 200 ]; then
-            echo "INCIDENTS_BLOCK=" >> $GITHUB_ENV
+            echo "INCIDENTS_BLOCK<<EOF" >> $GITHUB_ENV
+            echo -e "\n\n⚠️ <b>Инциденты парсинга недоступны (HTTP $INC_HTTP)</b> — проверьте ADMIN_API_KEY" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
             exit 0
           fi
 
@@ -292,9 +284,20 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: |
-          MESSAGE="${ERROR_MSG:-$STATS_MSG}${DONOR_BLOCK}${ANALYTICS_BLOCK}${PLAYBACK_BLOCK}${MUSIC_BLOCK}${INCIDENTS_BLOCK}"
+          MESSAGE="${ERROR_MSG:-$STATS_MSG}${DONOR_BLOCK}${ANALYTICS_BLOCK}${PLAYBACK_BLOCK}${MUSIC_BLOCK}${RADIO_BLOCK}${INCIDENTS_BLOCK}"
           TARGET_CHAT="${CHAT_ID:-484803732}"
-          curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+          # Telegram режет сообщения длиннее 4096 символов с 400-й — обрезаем
+          # с запасом; раньше curl -s глотал ошибку и workflow оставался зелёным.
+          if [ "${#MESSAGE}" -gt 4000 ]; then
+            MESSAGE="${MESSAGE:0:4000}…"
+            echo "Message truncated to 4000 chars (Telegram limit 4096)" >&2
+          fi
+          TG_RESP=$(curl -s --max-time 20 --retry 2 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
             -H "Content-Type: application/json" \
-            -d "$(jq -n --arg chat_id "$TARGET_CHAT" --arg text "$MESSAGE" '{chat_id: $chat_id, parse_mode: "HTML", text: $text}')"
+            -d "$(jq -n --arg chat_id "$TARGET_CHAT" --arg text "$MESSAGE" '{chat_id: $chat_id, parse_mode: "HTML", text: $text}')")
+          if ! echo "$TG_RESP" | jq -e '.ok == true' > /dev/null 2>&1; then
+            echo "Telegram sendMessage failed: $TG_RESP" >&2
+            exit 1
+          fi
+          echo "Telegram notification sent (${#MESSAGE} chars)"
 

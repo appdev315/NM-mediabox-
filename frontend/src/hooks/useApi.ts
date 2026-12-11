@@ -451,7 +451,7 @@ export function useApi() {
 
   const fetchMovies = useCallback(async (page: number = 1, genreId?: string | number, sortBy: string = 'popularity.desc') => {
     return withLoading(async () => {
-      const cacheKey = `catalog_list_v8_movie_${page}_${genreId || ''}_${sortBy}_${language}`;
+      const cacheKey = `catalog_list_v9_movie_${page}_${genreId || ''}_${sortBy}_${language}`;
       const cached = clientCache.get<any[]>(cacheKey);
       if (cached) return cached;
 
@@ -481,7 +481,7 @@ export function useApi() {
 
   const fetchSeries = useCallback(async (page: number = 1, genreId?: string | number, sortBy: string = 'popularity.desc') => {
     return withLoading(async () => {
-      const cacheKey = `catalog_list_v8_tv_${page}_${genreId || ''}_${sortBy}_${language}`;
+      const cacheKey = `catalog_list_v9_tv_${page}_${genreId || ''}_${sortBy}_${language}`;
       const cached = clientCache.get<any[]>(cacheKey);
       if (cached) return cached;
 
@@ -813,7 +813,7 @@ export function useApi() {
   }, [tmdbFetch]);
 
   const fetchCategorizedHome = useCallback(async (type: 'movie' | 'tv', silent = false) => {
-    const cacheKey = `categorized_home_v8_${type}_${language}`;
+    const cacheKey = `categorized_home_v9_${type}_${language}`;
     const cached = clientCache.get(cacheKey);
     if (!silent && cached) {
       return cached;
@@ -821,7 +821,7 @@ export function useApi() {
 
     const fetcher = async () => {
       try {
-        const cfFeedRes = await fetch(`${CF_API_BASE}/feed/home?type=${type}&lang=${encodeURIComponent(language)}&v=4`, {
+        const cfFeedRes = await fetch(`${CF_API_BASE}/feed/home?type=${type}&lang=${encodeURIComponent(language)}&v=5`, {
           signal: AbortSignal.timeout(15000),
         });
         if (cfFeedRes.ok) {

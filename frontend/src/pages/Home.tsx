@@ -235,7 +235,7 @@ export function Home() {
   // Synchronous initial restore from client cache for 0ms loading state on tab switch
   useEffect(() => {
     if (searchQuery.trim().length === 0 && !selectedGenre && sortBy === 'popularity.desc' && page === 1 && homeSections.length === 0) {
-      const cacheKey = `categorized_home_v8_${activeTab === 'movie' ? 'movie' : 'tv'}_${language}`;
+      const cacheKey = `categorized_home_v9_${activeTab === 'movie' ? 'movie' : 'tv'}_${language}`;
       const cached = clientCache.get(cacheKey) as any[];
       if (Array.isArray(cached) && cached.length > 0) {
         setHomeSections(cached);
@@ -418,7 +418,7 @@ export function Home() {
           setIsSearching(false);
           setHasMoreCategories(true);
 
-          const cacheKey = `categorized_home_v8_${activeTab === 'movie' ? 'movie' : 'tv'}_${language}`;
+          const cacheKey = `categorized_home_v9_${activeTab === 'movie' ? 'movie' : 'tv'}_${language}`;
           const cachedSync = clientCache.get(cacheKey) as any[];
           if (Array.isArray(cachedSync) && cachedSync.length > 0) {
             // Мгновенный 0ms рендер из локального кэша

@@ -72,7 +72,13 @@ var RadioBrowserMirrors = []string{
 var (
 	radioCacheMu sync.RWMutex
 	radioCache   = make(map[string][]byte) // key: country_source -> JSON bytes
+	// TTL на запись: без него он-деманд записи жили вечно (URL станций
+	// протухают), а обновлялся только недельный warmer по 14 странам.
+	// ru_1 (embedded) экспирации не имеет — его нет в этой карте.
+	radioCacheExp = make(map[string]time.Time)
 )
+
+const radioCacheTTL = 24 * time.Hour
 
 func init() {
 	// Initialize Russia radiopotok cache from embedded asset on startup
@@ -219,10 +225,19 @@ func getOrFetchCountryStations(ctx context.Context, countryCode string, source s
 
 	radioCacheMu.RLock()
 	cachedData, exists := radioCache[cacheKey]
+	exp, hasExp := radioCacheExp[cacheKey]
 	radioCacheMu.RUnlock()
 
-	if exists && len(cachedData) > 0 {
+	if exists && len(cachedData) > 0 && (!hasExp || time.Now().Before(exp)) {
 		return cachedData
+	}
+	if exists && hasExp && !time.Now().Before(exp) {
+		// Протухла: выкидываем, чтобы fetch ниже обновил запись.
+		radioCacheMu.Lock()
+		delete(radioCache, cacheKey)
+		delete(radioCacheExp, cacheKey)
+		radioCacheMu.Unlock()
+		exists = false
 	}
 
 	// If country is RU and source is 1, check embedded radiopotok
@@ -244,11 +259,13 @@ func getOrFetchCountryStations(ctx context.Context, countryCode string, source s
 				for k := range radioCache {
 					if k != "ru_1" {
 						delete(radioCache, k)
+						delete(radioCacheExp, k)
 						break
 					}
 				}
 			}
 			radioCache[cacheKey] = marshaled
+			radioCacheExp[cacheKey] = time.Now().Add(radioCacheTTL)
 			radioCacheMu.Unlock()
 			return marshaled
 		}
@@ -314,6 +331,9 @@ func warmAllCountriesSmoothly(ctx context.Context) {
 			if bytes, err := json.Marshal(stations); err == nil {
 				radioCacheMu.Lock()
 				radioCache[cacheKey] = bytes
+				// Warmer подтверждает свежесть — продлеваем на неделю, дальше
+				// следующий недельный проход; он-деманд записи живут 24ч.
+				radioCacheExp[cacheKey] = time.Now().Add(7 * 24 * time.Hour)
 				radioCacheMu.Unlock()
 				log.Printf("[RadioWarmer] Successfully cached %d stations for %s", len(stations), country)
 			}
@@ -332,7 +352,8 @@ func warmAllCountriesSmoothly(ctx context.Context) {
 	log.Println("[RadioWarmer] Weekly radio catalog update complete.")
 }
 
-// RadioStationsHandler serves cached radio station catalogs with 7-day client cache headers
+// RadioStationsHandler serves cached radio station catalogs with a 1-day client cache
+// (immutable+7d держал протухшие URL станций неделю без ревалидации)
 func RadioStationsHandler(w http.ResponseWriter, r *http.Request) {
 	country := r.URL.Query().Get("country")
 	source := r.URL.Query().Get("source")
@@ -340,7 +361,7 @@ func RadioStationsHandler(w http.ResponseWriter, r *http.Request) {
 	data := getOrFetchCountryStations(r.Context(), country, source)
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=3600")
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
 }

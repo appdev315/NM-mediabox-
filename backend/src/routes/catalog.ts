@@ -80,6 +80,25 @@ catalogRouter.get('/api/tmdb/*', async (c: Context) => {
 });
 
 // --- HIGH-PERFORMANCE LIFTW CATALOG & HOME FEED ---
+async function fetchLiftwListWithRetry(url: string, timeoutMs = 7000): Promise<any[] | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: LIFTW_HEADERS,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) return data;
+      }
+    } catch (_) {}
+    if (attempt === 0) {
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+  return null;
+}
+
 const GENRE_ID_TO_LIFTW: Record<string, string> = {
   '28': 'Боевик',
   '12': 'Приключения',
@@ -313,13 +332,8 @@ catalogRouter.get('/api/feed/home', async (c: Context) => {
           return null;
         }
 
-        const res = await fetch(`https://api.liftw.ws/list/categories?category=${liftwCategory}&genre=${encodeURIComponent(cat.liftwGenre)}&page=1&limit=24&sort=popular`, {
-          headers: LIFTW_HEADERS,
-          signal: AbortSignal.timeout(4500),
-        });
-        if (!res.ok) return null;
-        const data = await res.json() as any[];
-        if (!Array.isArray(data) || data.length === 0) return null;
+        const data = await fetchLiftwListWithRetry(`https://api.liftw.ws/list/categories?category=${liftwCategory}&genre=${encodeURIComponent(cat.liftwGenre)}&page=1&limit=24&sort=popular`, 7000);
+        if (!data || !Array.isArray(data) || data.length === 0) return null;
         const items = data
           .map(item => mapLiftwItem(item, isTv))
           .filter(Boolean)
@@ -337,10 +351,7 @@ catalogRouter.get('/api/feed/home', async (c: Context) => {
     });
 
     const [trendingRes, ...genreResults] = await Promise.all([
-      fetch(`https://api.liftw.ws/list?type=${liftwType}&last=true&limit=${hideDomestic ? 32 : 16}`, {
-        headers: LIFTW_HEADERS,
-        signal: AbortSignal.timeout(4500),
-      }).then(r => r.ok ? r.json() as Promise<any[]> : []).catch(() => []),
+      fetchLiftwListWithRetry(`https://api.liftw.ws/list?type=${liftwType}&last=true&limit=${hideDomestic ? 32 : 16}`, 7000),
       ...genrePromises,
     ]);
 
@@ -359,7 +370,7 @@ catalogRouter.get('/api/feed/home', async (c: Context) => {
       genres: validGenres,
     };
 
-    const isFullPayload = trendingItems.length > 0 && validGenres.length >= 4;
+    const isFullPayload = trendingItems.length > 0 && validGenres.length >= Math.max(3, genreCategories.length - 2);
 
     const response = c.json(payload, 200, {
       'Cache-Control': isFullPayload
@@ -433,16 +444,22 @@ catalogRouter.get('/api/catalog/list', async (c: Context) => {
           isDrama: true,
           origin_country: it.origin_country || ['KR'],
         }));
-        const response = c.json(items, 200, {
-          'Cache-Control': 'public, max-age=1800, s-maxage=43200',
-          'Access-Control-Allow-Origin': '*',
-        });
-        try {
-          safeWaitUntil(c, edgeCache.put(cacheReq, response.clone()));
-        } catch (_) {}
-        return response;
+        if (items.length > 0) {
+          const response = c.json(items, 200, {
+            'Cache-Control': 'public, max-age=1800, s-maxage=43200',
+            'Access-Control-Allow-Origin': '*',
+          });
+          try {
+            safeWaitUntil(c, edgeCache.put(cacheReq, response.clone()));
+          } catch (_) {}
+          return response;
+        }
       }
     } catch (_) {}
+    return c.json([], 200, {
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Access-Control-Allow-Origin': '*',
+    });
   }
 
   let targetGenre = '';
@@ -460,16 +477,12 @@ catalogRouter.get('/api/catalog/list', async (c: Context) => {
   }
 
   try {
-    const res = await fetch(liftwUrl, {
-      headers: LIFTW_HEADERS,
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) {
-      return c.json([], 200);
-    }
-    const data = await res.json() as any[];
-    if (!Array.isArray(data)) {
-      return c.json([], 200);
+    const data = await fetchLiftwListWithRetry(liftwUrl, 7500);
+    if (!data || !Array.isArray(data) || data.length === 0) {
+      return c.json([], 200, {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Access-Control-Allow-Origin': '*',
+      });
     }
 
     const items = data
@@ -477,6 +490,13 @@ catalogRouter.get('/api/catalog/list', async (c: Context) => {
       .filter(Boolean)
       .filter((it: any) => !hideDomestic || !isRussianOrigin(it))
       .slice(0, limit);
+
+    if (items.length === 0) {
+      return c.json([], 200, {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Access-Control-Allow-Origin': '*',
+      });
+    }
 
     const response = c.json(items, 200, {
       'Cache-Control': 'public, max-age=1800, s-maxage=43200',
@@ -489,7 +509,10 @@ catalogRouter.get('/api/catalog/list', async (c: Context) => {
 
     return response;
   } catch (_) {
-    return c.json([], 200);
+    return c.json([], 200, {
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Access-Control-Allow-Origin': '*',
+    });
   }
 });
 

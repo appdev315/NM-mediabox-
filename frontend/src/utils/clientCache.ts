@@ -69,7 +69,10 @@ export const isExpired = (expiry?: number, now: number = Date.now()): boolean =>
 async function initIndexedDBCache(): Promise<void> {
   try {
     const db = await getDB();
-    const tx = db.transaction(STORE_NAME, 'readonly');
+    // readwrite (а не readonly): курсору нужно удалять neg_resolved_ маркеры
+    // и уже протухшие записи сразу на старте. В readonly cursor.delete()
+    // молча падал, и временные блокировки отравляли сессию после рестарта.
+    const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     let request: IDBRequest;
     try {
@@ -89,6 +92,8 @@ async function initIndexedDBCache(): Promise<void> {
         const entry = cursor.value as CacheEntry<any>;
         // Негативные маркеры блокировки треков удаляем на старте: временные ошибки не должны отравлять сессию
         if (key && key.includes('neg_resolved_')) {
+          try { cursor.delete(); } catch (_) {}
+        } else if (entry && isExpired(entry.expiry, now)) {
           try { cursor.delete(); } catch (_) {}
         } else if (entry && !isExpired(entry.expiry, now)) {
           if (!memoryCache.has(key)) {
@@ -404,7 +409,6 @@ async function purgeExpiredIndexedDB(): Promise<void> {
     const store = tx.objectStore(STORE_NAME);
     const request = store.openCursor();
     const now = Date.now();
-    let purgedCount = 0;
 
     request.onsuccess = (event: any) => {
       const cursor = event.target.result as IDBCursorWithValue;
@@ -412,14 +416,11 @@ async function purgeExpiredIndexedDB(): Promise<void> {
         const entry = cursor.value as CacheEntry<any>;
         if (entry && isExpired(entry.expiry, now)) {
           cursor.delete();
-          purgedCount++;
         }
-        // Лимитируем порцию за один проход (500 удалений), но НЕ останавливаем
-        // обход: после порции продолжаем без delete — иначе записи после 500-й
-        // дожидались бы следующего запуска приложения.
-        if (purgedCount < 500 || !(entry && isExpired(entry.expiry, now))) {
-          cursor.continue();
-        }
+        // Полный проход без ранней остановки: прежнее условие при >=500
+        // удалений прекращало обход, и хвост протухших записей в ключевом
+        // порядке никогда не доживал до чистки в этом запуске.
+        cursor.continue();
       }
     };
   } catch (_) {}

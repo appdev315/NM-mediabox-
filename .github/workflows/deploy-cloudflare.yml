@@ -1,0 +1,26 @@
+name: Deploy Cloudflare Worker
+
+# Ручной запуск (workflow_dispatch): автоматический деплой воркера раньше
+# отсутствовал вовсе, прод расходился с репозиторием без следа в CI.
+# Требуется секрет CLOUDFLARE_API_TOKEN с правом Workers Scripts: Edit
+# (и при необходимости CLOUDFLARE_ACCOUNT_ID).
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy Worker (wrangler)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: backend
+          command: deploy

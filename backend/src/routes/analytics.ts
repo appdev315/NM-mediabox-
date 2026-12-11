@@ -117,7 +117,9 @@ const handleTrack = async (c: any) => {
       stmt.bind(
         clampStr(e.event_type, 40) || 'unknown',
         e.country ? clampStr(e.country, 8) : country,
-        e.user_id != null ? e.user_id : (bodyUserId ?? tgUser?.id ?? null),
+        // Per-event user_id валидируем так же, как top-level: сырое значение
+        // в bind() позволяло записать NaN/мусор и роняло весь батч в 500.
+        (e.user_id != null && Number.isSafeInteger(Number(e.user_id)) ? Number(e.user_id) : undefined) ?? bodyUserId ?? tgUser?.id ?? null,
         e.session_id ? clampStr(e.session_id, 100) : sessionId,
         clampStr(e.item_type, 20),
         clampStr(e.item_title, 300),

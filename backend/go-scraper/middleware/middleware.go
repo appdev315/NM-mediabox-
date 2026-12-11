@@ -447,8 +447,11 @@ func RateLimiterMiddleware(window time.Duration, maxRequests int) func(http.Hand
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Стриминг и прокси получают увеличенный бюджет вместо полного bypass:
 			// неограниченный неаутентифицированный прокси — вектор выжигания egress.
+			// ВАЖНО: локальная копия лимита — мутация захваченного maxRequests
+			// росла экспоненциально на каждый прокси-запрос и была data race.
+			limit := maxRequests
 			if strings.HasPrefix(r.URL.Path, "/api/proxy") || strings.HasPrefix(r.URL.Path, "/api/stream") {
-				maxRequests *= 6
+				limit *= 6
 			}
 
 			ip := getClientIP(r)
@@ -467,7 +470,7 @@ func RateLimiterMiddleware(window time.Duration, maxRequests int) func(http.Hand
 			currentCount := entry.count
 			entry.mu.Unlock()
 
-			if currentCount > maxRequests {
+			if currentCount > limit {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)
 				w.Write([]byte(`{"error":"Too many requests, please slow down"}`))

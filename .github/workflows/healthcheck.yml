@@ -11,13 +11,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Ping API Health Endpoint
+      - name: Ping HF and Cloudflare Health Endpoints
         id: health
         run: |
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://evro90-nm6.hf.space/api/health)
-          if [ "$HTTP_STATUS" -ne 200 ]; then
-            echo "Health endpoint returned $HTTP_STATUS"
+          FAILED=""
+          # HF Go microservice (health exempt from BotGuard UA check)
+          HF_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 https://evro90-nm6.hf.space/api/health || echo "000")
+          if [ "$HF_STATUS" -ne 200 ]; then
+            echo "HF health endpoint returned $HF_STATUS"
+            FAILED="HF($HF_STATUS)"
+          fi
+          # Cloudflare Worker — основной API; роута /api/health у него нет,
+          # поэтому проверяем лёгкий публичный эндпоинт TMDB-конфигурации.
+          CF_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "https://api.media-box.xyz/api/tmdb/configuration" || echo "000")
+          if [ "$CF_STATUS" -ne 200 ]; then
+            echo "Cloudflare API health endpoint returned $CF_STATUS"
+            FAILED="${FAILED} CF($CF_STATUS)"
+          fi
+          if [ -n "$FAILED" ]; then
             echo "status=failed" >> $GITHUB_OUTPUT
+            echo "failed_targets=$FAILED" >> $GITHUB_OUTPUT
             exit 1
           fi
           echo "status=success" >> $GITHUB_OUTPUT
@@ -27,7 +40,14 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          FAILED_TARGETS: ${{ steps.health.outputs.failed_targets }}
         run: |
-          curl -s -X POST https://api.telegram.org/bot${BOT_TOKEN}/sendMessage \
-            -d chat_id=${CHAT_ID} \
-            -d text="🚨 Внимание! Сервер Hugging Face (media-box API) недоступен. Проверка Health Check не пройдена."
+          TARGET_CHAT="${CHAT_ID:-484803732}"
+          TEXT="🚨 Внимание! Недоступны сервисы:${FAILED_TARGETS:-unknown}. Проверка Health Check не пройдена."
+          TG_RESP=$(curl -s --max-time 20 --retry 2 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg chat_id "$TARGET_CHAT" --arg text "$TEXT" '{chat_id: $chat_id, parse_mode: "HTML", text: $text}')")
+          if ! echo "$TG_RESP" | jq -e '.ok == true' > /dev/null 2>&1; then
+            echo "Telegram sendMessage failed: $TG_RESP" >&2
+            exit 1
+          fi

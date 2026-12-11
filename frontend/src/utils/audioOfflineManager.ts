@@ -467,7 +467,9 @@ class AudioOfflineManager {
           return true;
         }
       } catch (err: any) {
-        if (err?.name === 'AbortError') return true;
+        // Пользователь отменил share — это НЕ успешный экспорт:
+        // UI должен показать правду, а не «готово».
+        if (err?.name === 'AbortError') return false;
         console.warn('[AudioOffline] Share failed, falling back to direct download:', err);
       }
     }
@@ -543,7 +545,7 @@ class AudioOfflineManager {
           }
         } catch (err: any) {
           if (err?.name === 'AbortError') {
-            exported += files.length;
+            // Отмена пользователем не считается экспортом этой партии.
             continue;
           }
           // Иная ошибка share — откатываемся на прямое скачивание этой партии

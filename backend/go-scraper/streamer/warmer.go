@@ -242,7 +242,7 @@ func processNextBatch(ctx context.Context) {
 			}
 
 			log.Printf("[Warmer] Warming cache for %s (%s, %s, ID: %d)...", item.Title, item.Year, item.Type, item.ID)
-			_, err := ResolveLiftw(ctx, item.Title, item.Year, item.Type, strconv.Itoa(item.ID), "", "", false)
+			_, err := ResolveLiftw(ctx, item.Title, item.Year, item.Type, strconv.Itoa(item.ID), "", "", "", false)
 			if err != nil {
 				log.Printf("[Warmer] Failed to warm %s: %v", item.Title, err)
 			} else {

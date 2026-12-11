@@ -324,7 +324,7 @@ export function useMusicApi() {
               });
 
             if (normalized.length > 0) {
-              clientCache.set(cacheKey, normalized, 86400); // 24 hours TTL с авто-очисткой
+              clientCache.set(cacheKey, normalized, 3600); // 1ч: audioUrl подписанные и протухают быстрее суток
               releaseInitialLoading();
               return normalized;
             }
@@ -530,7 +530,7 @@ export function useMusicApi() {
       scoredTracks.sort((a, b) => b.score - a.score);
       const sliced = scoredTracks.slice(0, limit).map(item => item.track);
       if (sliced.length > 0) {
-        clientCache.set(cacheKey, sliced, 86400); // 24 hours client cache с авто-очисткой
+        clientCache.set(cacheKey, sliced, 3600); // 1ч: подписанные audioUrl не живут сутки
       }
 
       releaseInitialLoading();
@@ -620,7 +620,7 @@ export function useMusicApi() {
         .filter((t: MusicTrack | null): t is MusicTrack => t !== null);
 
       if (tracks.length > 0) {
-        clientCache.set(cacheKey, tracks, 86400);
+        clientCache.set(cacheKey, tracks, 3600);
       }
       return tracks;
     } catch (err) {
