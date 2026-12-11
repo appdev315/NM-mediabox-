@@ -23,7 +23,11 @@ jobs:
           fi
           # Cloudflare Worker — основной API; роута /api/health у него нет,
           # поэтому проверяем лёгкий публичный эндпоинт TMDB-конфигурации.
-          CF_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "https://api.media-box.xyz/api/tmdb/configuration" || echo "000")
+          # ВАЖНО: проба идёт на workers.dev, а не на api.media-box.xyz:
+          # зональный WAF кастомного домена отдаёт 403 датацентровым IP
+          # GitHub-раннеров (проверено 11.12: CF(403) при живом воркере),
+          # а workers.dev с раннеров отвечает 200 (тот же путь у daily_stats).
+          CF_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36" "https://backend.app-dev315.workers.dev/api/tmdb/configuration" || echo "000")
           if [ "$CF_STATUS" -ne 200 ]; then
             echo "Cloudflare API health endpoint returned $CF_STATUS"
             FAILED="${FAILED} CF($CF_STATUS)"
