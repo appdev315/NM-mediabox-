@@ -37,7 +37,7 @@ if (typeof window !== 'undefined') {
 }
 
 const isViewportMobile = () => cachedViewportMobile ?? computeViewportMobile();
-const isDataSaverMode = () => {
+export const isDataSaverMode = () => {
   if (cachedDataSaver === null) cachedDataSaver = computeDataSaver();
   return cachedDataSaver;
 };
@@ -276,23 +276,37 @@ export function useApi() {
           signal.addEventListener('abort', onParentAbort, { once: true });
         }
 
+        // Hard per-leg deadlines independent of the caller's signal: many callers
+        // pass no signal at all, and on a dead 2G link an unbounded CF attempt
+        // followed by an unbounded HF attempt stalls the UI for minutes.
+        // An internal timeout must fall through to the next leg (transient),
+        // unlike a parent abort which cancels the whole operation.
+        let cfTimer: ReturnType<typeof setTimeout> | null = null;
+        let hfTimer: ReturnType<typeof setTimeout> | null = null;
+        let cfTimedOut = false;
+        cfTimer = setTimeout(() => { cfTimedOut = true; try { cfCtrl.abort(); } catch (_) {} }, 8000);
+
         // Priority 1: Cloudflare Edge proxy (15-30ms latency, zero cold-start, immune to RKN)
         try {
           data = await fetchViaCFProxy(cfCtrl.signal);
         } catch (cfErr: any) {
-          if (cfErr?.name === 'AbortError' || signal?.aborted) throw cfErr;
+          if (signal?.aborted) throw cfErr;
+          if (cfErr?.name === 'AbortError' && !cfTimedOut) throw cfErr;
           // If TMDB returns 404, it is definitive (item does not exist) - fail fast
           if (cfErr?.status === 404) throw cfErr;
 
-          // Failover to HF proxy for transient edge errors (5xx, network failure)
+          // Failover to HF proxy for transient edge errors (5xx, network failure, CF timeout)
+          hfTimer = setTimeout(() => { try { hfCtrl.abort(); } catch (_) {} }, 12000);
           try {
             data = await fetchViaHFProxy(hfCtrl.signal);
           } catch (hfErr: any) {
-            if (hfErr?.name === 'AbortError' || signal?.aborted) throw hfErr;
+            if (signal?.aborted) throw hfErr;
             if (hfErr?.status === 404) throw hfErr;
             throw cfErr; // preserve initial CF error if HF fails too
           }
         } finally {
+          if (cfTimer) clearTimeout(cfTimer);
+          if (hfTimer) clearTimeout(hfTimer);
           if (signal) {
             signal.removeEventListener('abort', onParentAbort);
           }

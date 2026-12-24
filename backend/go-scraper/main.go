@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,31 @@ var (
 	adultSearchCache  sync.Map
 	adultDetailsCache sync.Map
 )
+
+const adultCacheMaxEntries = 500
+
+// enforceAdultCacheCap evicts soonest-to-expire entries beyond the entry cap
+// (TTL-only sweeping allowed unbounded growth between sweeps).
+func enforceAdultCacheCap(cache *sync.Map) {
+	type item struct {
+		key interface{}
+		exp time.Time
+	}
+	var items []item
+	cache.Range(func(key, value interface{}) bool {
+		if entry, ok := value.(adultCacheEntry); ok {
+			items = append(items, item{key: key, exp: entry.exp})
+		}
+		return true
+	})
+	if len(items) <= adultCacheMaxEntries {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].exp.Before(items[j].exp) })
+	for _, it := range items[:len(items)-adultCacheMaxEntries] {
+		cache.Delete(it.key)
+	}
+}
 
 func startAdultSweeper(ctx context.Context) {
 	// Background sweeper to evict expired adult search and details cache entries
@@ -54,6 +80,8 @@ func startAdultSweeper(ctx context.Context) {
 					}
 					return true
 				})
+				enforceAdultCacheCap(&adultSearchCache)
+				enforceAdultCacheCap(&adultDetailsCache)
 			case <-ctx.Done():
 				return
 			}

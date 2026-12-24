@@ -23,9 +23,15 @@ export const BannerAd: React.FC<{ variant?: 'wide' }> = () => {
     >
       {/* Banner Aspect Ratio with beautiful image */}
       <div className="w-full relative flex-1 bg-black flex flex-col items-center justify-center">
-        <img 
-          src="/kiss-bg.png" 
-          alt="Secret Room" 
+        <img
+          src="/kiss-bg-400.webp"
+          srcSet="/kiss-bg-400.webp 400w, /kiss-bg-800.webp 800w"
+          sizes="(max-width: 640px) 100vw, 800px"
+          alt="Secret Room"
+          loading="lazy"
+          decoding="async"
+          width={800}
+          height={96}
           className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:opacity-40 transition-opacity duration-300"
         />
         <div className="absolute inset-0 flex flex-col items-center justify-center z-10 p-2">

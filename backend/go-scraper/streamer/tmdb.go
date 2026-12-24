@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,42 @@ func getTMDBApiKey() string {
 	return ""
 }
 
+const (
+	tmdbCacheMaxEntries = 800
+	tmdbCacheMaxBytes   = 64 << 20 // 64 MiB of cached bodies
+)
+
+// enforceTmdbCacheCap evicts soonest-to-expire entries until both the entry
+// count and total cached bytes are within caps. TTL-only sweeping let the
+// map grow unbounded between sweeps (one entry can hold up to 10 MiB).
+func enforceTmdbCacheCap() {
+	type item struct {
+		key    interface{}
+		expiry time.Time
+		size   int
+	}
+	var items []item
+	totalBytes := 0
+	tmdbCache.Range(func(key, value interface{}) bool {
+		if entry, ok := value.(tmdbCacheEntry); ok {
+			items = append(items, item{key: key, expiry: entry.expiry, size: len(entry.data)})
+			totalBytes += len(entry.data)
+		}
+		return true
+	})
+	if len(items) <= tmdbCacheMaxEntries && totalBytes <= tmdbCacheMaxBytes {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].expiry.Before(items[j].expiry) })
+	for _, it := range items {
+		if len(items) <= tmdbCacheMaxEntries && totalBytes <= tmdbCacheMaxBytes {
+			break
+		}
+		tmdbCache.Delete(it.key)
+		items = items[1:]
+		totalBytes -= it.size
+	}
+}
 
 func init() {
 	// Background sweeper to remove expired TMDB cache entries every hour
@@ -55,6 +92,7 @@ func init() {
 				}
 				return true
 			})
+			enforceTmdbCacheCap()
 		}
 	}()
 }

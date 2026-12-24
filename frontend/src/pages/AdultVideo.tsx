@@ -177,11 +177,16 @@ export function AdultVideo() {
               >
                 <div className="aspect-[4/3] rounded-xl overflow-hidden mb-1.5 relative bg-gradient-to-br from-zinc-950 via-[#18101a] to-black border border-pink-500/30 group-hover:border-pink-500/80 shadow-lg flex flex-col items-center justify-center transition-all duration-200 active:scale-95">
                   {/* Adult-themed kiss background */}
-                  <img 
-                    src="/kiss-bg.png" 
-                    alt="" 
-                    className="absolute inset-0 w-full h-full object-cover opacity-35 group-hover:opacity-50 transition-opacity duration-300 pointer-events-none select-none" 
+                  <img
+                    src="/kiss-bg-400.webp"
+                    srcSet="/kiss-bg-400.webp 400w, /kiss-bg-800.webp 800w"
+                    sizes="(max-width: 640px) 100vw, 800px"
+                    alt=""
+                    width={800}
+                    height={600}
+                    className="absolute inset-0 w-full h-full object-cover opacity-35 group-hover:opacity-50 transition-opacity duration-300 pointer-events-none select-none"
                     loading="lazy"
+                    decoding="async"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/35 pointer-events-none" />
 

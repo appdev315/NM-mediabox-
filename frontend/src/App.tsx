@@ -16,7 +16,7 @@ const Favorites = lazy(() => import('./pages/Favorites').then(m => ({ default: m
 const Music = lazy(() => import('./pages/Music').then(m => ({ default: m.Music })));
 const Radio = lazy(() => import('./pages/Radio').then(m => ({ default: m.Radio })));
 const MediaBoxTv = lazy(() => import('./pages/MediaBoxTv').then(m => ({ default: m.MediaBoxTv })));
-import { Adult } from './pages/Adult';
+const Adult = lazy(() => import('./pages/Adult').then(m => ({ default: m.Adult })));
 const AdultVideo = lazy(() => import('./pages/AdultVideo').then(m => ({ default: m.AdultVideo })));
 const AdultFavorites = lazy(() => import('./pages/AdultFavorites').then(m => ({ default: m.AdultFavorites })));
 
@@ -503,6 +503,24 @@ export default function App() {
   useEffect(() => {
     document.title = isAdultApp ? 'Secret Room 🍓' : 'MediaBox 🍿';
   }, [isAdultApp]);
+
+  // Keep the low-power profile (index.html sets it pre-paint) in sync when the
+  // network changes mid-session (Wi-Fi -> 3G etc.), instead of blur-janking.
+  useEffect(() => {
+    const syncPerfProfile = () => {
+      try {
+        const c: any = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+        const slowNet = !!c && (c.saveData || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
+        const weakCpu = (navigator.hardwareConcurrency || 8) <= 2 || ((navigator as any).deviceMemory || 8) <= 2;
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        document.documentElement.classList.toggle('perf-low', !!(slowNet || weakCpu || reduced));
+      } catch (_) {}
+    };
+    syncPerfProfile();
+    const c: any = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection;
+    c?.addEventListener?.('change', syncPerfProfile);
+    return () => c?.removeEventListener?.('change', syncPerfProfile);
+  }, []);
 
   return (
     <ErrorBoundary>

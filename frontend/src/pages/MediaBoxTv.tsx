@@ -6,7 +6,7 @@ import {
   getChannelName,
   getChannelGenre
 } from '../utils/tvSchedule';
-import { getTmdbImageUrl } from '../hooks/useApi';
+import { getTmdbImageUrl, isDataSaverMode } from '../hooks/useApi';
 import { useLanguage } from '../context/LanguageContext';
 import { useTvPlayer } from '../context/TvPlayerContext';
 import { prewarmStream } from '../utils/streamPreloader';
@@ -17,10 +17,20 @@ export function MediaBoxTv() {
   const [activeCategory, setActiveCategory] = useState<'movies' | 'series'>('movies');
 
   // Периодическое обновление информации об эфире в карточках каталога (раз в 15 секунд)
+  // В скрытой вкладке не перерендериваем сетку: на слабых устройствах это лишняя
+  // работа главного потока + батарея. По возвращении visibility-эффект ниже тикает сразу.
   const [, setTick] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setTick(t => t + 1), 15000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      setTick(t => t + 1);
+    }, 15000);
+    const onVisible = () => { if (!document.hidden) setTick(t => t + 1); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const filteredChannels = TV_CHANNELS.filter(ch => ch.category === activeCategory);
@@ -28,7 +38,9 @@ export function MediaBoxTv() {
   // Smart Slice предпрогрев: для первых 6 каналов в активной категории
   // фоново подгружаем дескрипторы потоков с шагом 250 мс, чтобы при клике на канал
   // плеер открывался мгновенно из локального кеша без сетевых задержек.
+  // На saveData / 2g прогрев отключаем: 6 лишних запросов конкурируют за канал с самой страницей.
   useEffect(() => {
+    if (isDataSaverMode()) return;
     const topChannels = filteredChannels.slice(0, 6);
     const timers: any[] = [];
 

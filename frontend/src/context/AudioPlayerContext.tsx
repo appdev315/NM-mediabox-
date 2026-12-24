@@ -48,9 +48,21 @@ interface AudioSyncMessage {
   senderId: string;
 }
 
-// Dynamic Network Information helper with optimized live buffer for radio streams (keeps playback at live-edge)
+// Dynamic Network Information helper with optimized live buffer for radio streams (keeps playback at live-edge).
+// Weak profile (saveData / <=3G / <=2GB RAM / <=2 cores): roughly half the buffer and
+// no Hls.js worker thread — a fixed 20s buffer + worker on such devices costs RAM/CPU
+// for margin the link cannot fill anyway. Normal profile keeps the previous values.
 const getOptimalBufferConfig = () => {
-  return { maxBufferLength: 20, maxMaxBufferLength: 35, backBufferLength: 10 };
+  try {
+    const nav: any = typeof navigator !== 'undefined' ? navigator : {};
+    const c = nav.connection || nav.mozConnection || nav.webkitConnection;
+    const slowNet = !!c && (c.saveData || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
+    const weakDevice = (nav.hardwareConcurrency || 8) <= 2 || ((nav.deviceMemory || 8) <= 2);
+    if (slowNet || weakDevice) {
+      return { maxBufferLength: 8, maxMaxBufferLength: 14, backBufferLength: 4, maxBufferSize: 2 * 1024 * 1024, enableWorker: false };
+    }
+  } catch (_) {}
+  return { maxBufferLength: 20, maxMaxBufferLength: 35, backBufferLength: 10, maxBufferSize: 4 * 1024 * 1024, enableWorker: true };
 };
 
 // Silent-prefetch helpers for music tracks (weak devices / unstable networks):
@@ -948,7 +960,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             backBufferLength: bufferCfg.backBufferLength,
             maxBufferHole: 0.5,
             startFragPrefetch: true,
-            maxBufferSize: 4 * 1024 * 1024,
+            maxBufferSize: bufferCfg.maxBufferSize,
+            enableWorker: bufferCfg.enableWorker,
             liveSyncDuration: 3,
             liveMaxLatencyDuration: 10,
             manifestLoadingMaxRetry: 10,

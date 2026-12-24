@@ -1,4 +1,5 @@
-const CACHE_NAME = 'mediabox-v23';
+const CACHE_NAME = 'mediabox-v24';
+const MAX_CACHED_ASSETS = 80;
 const IMG_CACHE_NAME = 'mediabox-img-v1';
 const AUDIO_CACHE_NAME = 'mb_offline_tracks_v1';
 const MAX_CACHED_IMAGES = 40;
@@ -151,7 +152,7 @@ self.addEventListener('fetch', (event) => {
           if (networkResponse && networkResponse.status === 200) {
             const responseClone = networkResponse.clone();
             caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
+              cache.put(event.request, responseClone).then(() => trimCache(CACHE_NAME, MAX_CACHED_ASSETS)).catch(() => {});
             });
           }
           return networkResponse;
@@ -170,7 +171,9 @@ self.addEventListener('fetch', (event) => {
         const fetchPromise = fetch(event.request).then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, clone).then(() => trimCache(CACHE_NAME, MAX_CACHED_ASSETS)).catch(() => {});
+            });
           }
           return networkResponse;
         }).catch(() => cachedResponse);

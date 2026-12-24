@@ -15,7 +15,27 @@
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <link rel="preconnect" href="https://evro90-nm6.hf.space" crossorigin />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
-    <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+      // Low-power profile for weak devices / slow & metered networks: disables
+      // backdrop-blur (see index.css .perf-low). Set before first paint.
+      try {
+        var c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var slowNet = !!c && (c.saveData || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
+        var weakCpu = (navigator.hardwareConcurrency || 8) <= 2 || ((navigator.deviceMemory || 8) <= 2);
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (slowNet || weakCpu || reduced) document.documentElement.classList.add('perf-low');
+      } catch (e) {}
+      // Telegram WebApp script only inside Telegram (tgWebApp* params / Telegram UA / referrer):
+      // saves the external download on plain browser & PWA launches. document.write during
+      // parsing keeps execution order before the deferred module bundle (telegram.ts captures
+      // window.Telegram at import time), so no race is introduced.
+      try {
+        var href = window.location.href;
+        var ua = navigator.userAgent || '';
+        var likelyTg = href.indexOf('tgWebApp') !== -1 || /Telegram|tgWebApp/i.test(ua) || /telegram\.org|t\.me/i.test(document.referrer || '');
+        if (likelyTg) document.write('<script defer src="https://telegram.org/js/telegram-web-app.js"><\/script>');
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

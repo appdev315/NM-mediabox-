@@ -3,7 +3,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { useNavigate } from 'react-router-dom';
 import { WebApp } from '../telegram';
 import { Player, findLowestQuality, sortQualities } from './Player';
-import { CF_API_BASE, getTmdbImageUrl } from '../hooks/useApi';
+import { CF_API_BASE, getTmdbImageUrl, isDataSaverMode } from '../hooks/useApi';
 import { clientCache } from '../utils/clientCache';
 import { fetchWithRetry } from '../utils/fetchWithRetry';
 import { useLanguage } from '../context/LanguageContext';
@@ -796,6 +796,9 @@ export function MediaBoxTvPlayer({
     isInitialOsdRef.current = false;
 
     const interval = setInterval(() => {
+      // Скрытая вкладка: не гоняем ре-рендер плеера каждую секунду (браузер и так
+      // душит интервалы, а актуальное состояние подтянет visibility-эффект №5).
+      if (document.hidden) return;
       setScheduleState(prevState => {
         const fresh = getChannelScheduleState(channel);
         if (fresh.currentItem.id !== prevState.currentItem.id || 
@@ -815,32 +818,42 @@ export function MediaBoxTvPlayer({
     return () => clearInterval(interval);
   }, [channel, isControlsVisible]);
 
-  // 4. ТОЧНЫЙ ТАЙМЕР ПЕРЕКЛЮЧЕНИЯ ТАЙТЛА (КОГДА OSD СПИТ):
-  // Вычисляем миллисекунды до конца текущего тайтла эфира (remainingSec) и взводим одиночный setTimeout
+  // 4. ТОЧНЫЕ ТАЙМЕРЫ СЛОТА (КОГДА OSD СПИТ):
+  // Один взвод на смену тайтла: переход в следующую секунду слота + упреждающий
+  // прогрев следующего тайтла за 45 секунд до конца текущего.
+  // Раньше эффект зависел от remainingSec и пересоздавал таймеры каждую секунду
+  // вместе с секундным интервалом OSD — лишняя работа главного потока вхолостую.
+  const scheduleItemKey = `${scheduleState.currentItem.id}:${scheduleState.currentItem.episode ?? ''}:${scheduleState.nextItem?.id ?? ''}`;
   useEffect(() => {
-    const msToNext = Math.max(1000, scheduleState.remainingSec * 1000);
+    const fresh = getChannelScheduleState(channel);
+    const remainingSec = fresh.remainingSec;
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
-    const slotTimer = setTimeout(() => {
+    timers.push(setTimeout(() => {
       setScheduleState(getChannelScheduleState(channel));
-    }, msToNext);
+    }, Math.max(1000, remainingSec * 1000)));
 
-    return () => clearTimeout(slotTimer);
-  }, [channel, scheduleState.currentItem.id, scheduleState.remainingSec]);
-
-  // 4.1. УПРЕЖДАЮЩИЙ ПРЕДПРОГРЕВ СЛЕДУЮЩЕГО ТАЙТЛА (Smart Next Stream Prewarm):
-  // За 45 секунд до окончания текущего слота фоново прогреваем следующий тайтл в clientCache,
-  // чтобы в момент перехода на следующий фильм/серию он открылся МГНОВЕННО без сетевых задержек.
-  useEffect(() => {
-    if (scheduleState.remainingSec <= 45 && scheduleState.remainingSec > 0 && scheduleState.nextItem) {
-      const next = scheduleState.nextItem;
-      prewarmStream(next.id, {
+    // 4.1 Упреждающий прогрев следующего тайтла: точный таймер на (remaining-45)с,
+    // а не опрос каждую секунду. На saveData/2g прогрев не делаем вовсе.
+    if (!isDataSaverMode() && fresh.nextItem) {
+      const next = fresh.nextItem;
+      const warm = () => prewarmStream(next.id, {
         title: next.title,
         original_title: next.origin_title,
         year: next.year,
         type: next.type === 'tv' ? 'tv' : 'movie'
       }, language);
+      if (remainingSec <= 45) {
+        warm();
+      } else {
+        timers.push(setTimeout(warm, (remainingSec - 45) * 1000));
+      }
     }
-  }, [scheduleState.remainingSec, scheduleState.nextItem, language]);
+
+    return () => timers.forEach(clearTimeout);
+    // scheduleItemKey encapsulates currentItem/nextItem identity (see above)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel, scheduleItemKey, language]);
 
   // 5. СИНХРОНИЗАЦИЯ СЕТКИ ПРИ ПРОБУЖДЕНИИ ВКЛАДКИ (Page Visibility API):
   // При возврате пользователя из другой вкладки или после разблокировки экрана

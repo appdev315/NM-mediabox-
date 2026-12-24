@@ -376,8 +376,8 @@ export function Adult() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3 w-full">
             {videos.map((v, idx) => (
               <React.Fragment key={`${v.id}-${idx}`}>
-                <div 
-                  className="cursor-pointer"
+                <div
+                  className="cursor-pointer cv-auto"
                   onClick={() => navigate(`/adult/${v.id}`, { 
                     state: { 
                       category, 

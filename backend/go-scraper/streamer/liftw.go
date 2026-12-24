@@ -29,6 +29,42 @@ type cacheEntry struct {
 	exp  time.Time
 }
 
+const (
+	liftwCacheMaxEntries = 1000
+	liftwCacheMaxBytes   = 32 << 20 // 32 MiB of cached bodies
+)
+
+// enforceLiftwCacheCap evicts soonest-to-expire entries until entry count and
+// total cached bytes are within caps (TTL-only sweeping allowed unbounded growth).
+func enforceLiftwCacheCap() {
+	type item struct {
+		key  interface{}
+		exp  time.Time
+		size int
+	}
+	var items []item
+	totalBytes := 0
+	liftwCache.Range(func(key, value interface{}) bool {
+		if entry, ok := value.(cacheEntry); ok {
+			items = append(items, item{key: key, exp: entry.exp, size: len(entry.data)})
+			totalBytes += len(entry.data)
+		}
+		return true
+	})
+	if len(items) <= liftwCacheMaxEntries && totalBytes <= liftwCacheMaxBytes {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].exp.Before(items[j].exp) })
+	for _, it := range items {
+		if len(items) <= liftwCacheMaxEntries && totalBytes <= liftwCacheMaxBytes {
+			break
+		}
+		liftwCache.Delete(it.key)
+		items = items[1:]
+		totalBytes -= it.size
+	}
+}
+
 func init() {
 	go func() {
 		ticker := time.NewTicker(30 * time.Minute)
@@ -42,6 +78,7 @@ func init() {
 				}
 				return true
 			})
+			enforceLiftwCacheCap()
 		}
 	}()
 }
@@ -559,7 +596,7 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 		}
 		tmdbKey = fmt.Sprintf("tmdb:%s:%s", tmdb, canonicalType)
 	}
-	
+
 	if bypassCache {
 		liftwCache.Delete(cacheKey)
 		if tmdbKey != "" {
@@ -729,7 +766,7 @@ func ResolveLiftw(ctx context.Context, title, yearStr, vType, tmdb, titleRu, ori
 			}
 			candidates = expandTitleVariants(uniqueStrings(candidates))
 			candidates = sortCandidates(candidates)
-			
+
 			// Search all candidates with Cyrillic prioritized
 			if len(candidates) > 0 {
 				bestMatch = searchLiftwCandidates(resolveCtx, candidates, targetYear, validTypesMap, &lastErr, false)

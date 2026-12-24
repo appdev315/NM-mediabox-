@@ -182,6 +182,33 @@ button, a, [role="button"], input, select, textarea, .cursor-pointer {
   animation: slotStopBounce 0.45s ease-out forwards;
 }
 
+/* Low-power profile (weak device / saveData / 2g-3g / reduced-motion, set in index.html):
+   backdrop-blur forces a full-screen GPU repaint on every scroll/animation frame;
+   on weak WebViews it is the single largest source of jank and battery drain. */
+html.perf-low .backdrop-blur-sm,
+html.perf-low .backdrop-blur-md,
+html.perf-low .backdrop-blur-xl,
+html.perf-low .backdrop-blur-2xl,
+html.perf-low .backdrop-blur-3xl {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Off-screen rows/cards skip layout+paint until scrolled near (cheap windowing) */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
 /* Hide all application UI overlays when video player is in fullscreen */
 body.fullscreen-active .floating-back-btn,
 body.fullscreen-active nav[aria-label="Bottom navigation"],
