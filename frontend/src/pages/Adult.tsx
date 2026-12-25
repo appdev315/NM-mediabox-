@@ -8,6 +8,7 @@ import { triggerViewportExpand } from '../hooks/useViewportExpand';
 import { trackOpen } from '../utils/analytics';
 import { useAdultGate } from '../hooks/useAdultGate';
 import { AgeVerificationModal } from '../components/AgeVerificationModal';
+import { PosterGridSkeleton } from '../components/Skeleton';
 
 
 
@@ -351,7 +352,7 @@ export function Adult() {
       </form>
 
       {loading && !isLoadingMore ? (
-        <div className="flex justify-center py-20 opacity-50 font-medium">{t('loading')}</div>
+        <PosterGridSkeleton count={8} aspectClassName="aspect-[4/3]" columnsClassName="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" />
       ) : videos.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center opacity-70">
           <p className="text-base font-semibold mb-3">{t('notFound')}</p>

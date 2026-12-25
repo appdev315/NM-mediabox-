@@ -4,6 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { Header } from '../components/Header';
 import { useAdultGate } from '../hooks/useAdultGate';
 import { AgeVerificationModal } from '../components/AgeVerificationModal';
+import { WebApp } from '../telegram';
 
 export function AdultFavorites() {
   const { t } = useLanguage();
@@ -27,9 +28,16 @@ export function AdultFavorites() {
 
   const clearAllHistory = () => {
     const confirmMsg = t('confirmClearHistory') || 'Вы уверены, что хотите очистить всю историю?';
-    if (window.confirm(confirmMsg)) {
+    const clear = () => {
       localStorage.removeItem('history_adult');
       setPrivateHistory([]);
+    };
+    if (WebApp?.showConfirm && WebApp.platform !== 'unknown') {
+      WebApp.showConfirm(confirmMsg, (ok: boolean) => {
+        if (ok) clear();
+      });
+    } else if (window.confirm(confirmMsg)) {
+      clear();
     }
   };
 

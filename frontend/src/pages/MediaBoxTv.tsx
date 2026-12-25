@@ -122,6 +122,15 @@ export function MediaBoxTv() {
           return (
             <div
               key={channel.id}
+              role="button"
+              tabIndex={0}
+              aria-label={getChannelName(channel, language)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openTv(channel);
+                }
+              }}
               onClick={() => openTv(channel)}
               className="group relative rounded-2xl bg-[#17212b]/80 border border-white/10 hover:border-white/20 p-3.5 flex flex-col gap-3 shadow-xl transition-all active:scale-[0.99] cursor-pointer overflow-hidden backdrop-blur-sm"
             >

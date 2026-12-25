@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
 import { useLanguage } from '../context/LanguageContext';
 import { WebApp } from '../telegram';
@@ -8,6 +8,7 @@ import { EXPRESS_API_BASE } from '../hooks/useApi';
 import { clientCache } from '../utils/clientCache';
 import { triggerViewportExpand } from '../hooks/useViewportExpand';
 import { favoritesManager } from '../utils/favoritesManager';
+import { PosterGridSkeleton } from '../components/Skeleton';
 
 export interface Station {
   id: string;
@@ -233,6 +234,31 @@ export function RadioContent() {
   }, [stations, search]);
 
   const displayedList = useMemo(() => filteredList.slice(0, visibleCount), [filteredList, visibleCount]);
+  const hasMoreStations = displayedList.length < filteredList.length;
+
+  // Подгрузка следующей порции при подходе к концу списка (sentinel-строка под сеткой).
+  // Observer один на компонент: пересоздаётся через callback-ref, отключается при размонтировании.
+  const radioObserverRef = useRef<IntersectionObserver | null>(null);
+  const loadMoreSentinelRef = useCallback((node: HTMLDivElement | null) => {
+    if (radioObserverRef.current) {
+      radioObserverRef.current.disconnect();
+      radioObserverRef.current = null;
+    }
+    if (!node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) {
+        setVisibleCount((count) => count + 50);
+      }
+    }, { rootMargin: '400px' });
+    observer.observe(node);
+    radioObserverRef.current = observer;
+  }, []);
+  useEffect(() => {
+    return () => {
+      radioObserverRef.current?.disconnect();
+      radioObserverRef.current = null;
+    };
+  }, []);
 
   const handlePlayRadio = (station: Station) => {
     try {
@@ -340,7 +366,7 @@ export function RadioContent() {
       {/* List */}
       <div className="flex-1 overflow-y-auto pb-8">
         {loading && stations.length === 0 ? (
-          <div className="text-center opacity-50 mt-10" style={{ color: 'var(--text-color)' }}>{t('loading')}</div>
+          <PosterGridSkeleton count={12} aspectClassName="aspect-[4/3]" columnsClassName="grid-cols-3 md:grid-cols-4 lg:grid-cols-6" />
         ) : filteredList.length === 0 ? (
           <div className="text-center opacity-50 mt-10" style={{ color: 'var(--text-color)' }}>{t('notFound')}</div>
         ) : (
@@ -410,6 +436,25 @@ export function RadioContent() {
               );
             })}
           </div>
+        )}
+        {hasMoreStations && (
+          <>
+            <div ref={loadMoreSentinelRef} className="h-1 w-full" aria-hidden="true" />
+            <div className="flex justify-center pb-6 pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((count) => count + 50)}
+                className="px-5 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95 cursor-pointer border"
+                style={{
+                  backgroundColor: 'var(--hint-color)',
+                  color: 'var(--text-color)',
+                  borderColor: 'var(--border-color, rgba(255,255,255,0.12))',
+                }}
+              >
+                {t('showMore') || 'Показать ещё'} ({displayedList.length} / {filteredList.length})
+              </button>
+            </div>
+          </>
         )}
       </div>
     </div>

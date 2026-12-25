@@ -101,6 +101,10 @@ export function MediaBoxTvPlayer({
 
   // Ссылка на контейнер плеера для перехвата событий колесика мыши
   const videoBoxRef = useRef<HTMLDivElement>(null);
+  // Direct ref на iframe донора (проброшен через Player): все postMessage-команды
+  // и проверка e.source идут по нему, без document.querySelector по глобальному id
+  // (id дублировался с обычным Player на странице фильма).
+  const donorIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
   const [isLoadingStream, setIsLoadingStream] = useState(true);
@@ -153,7 +157,7 @@ export function MediaBoxTvPlayer({
   // Отправка команды изменения настроек в iframe донора Liftw через postMessage API
   const sendDonorSetting = useCallback((key: 'sound' | 'quality' | 'cc', value: string) => {
     try {
-      const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+      const ifr = donorIframeRef.current;
       if (ifr && ifr.contentWindow) {
         ifr.contentWindow.postMessage({ req: 'setting set', key, value }, '*');
       }
@@ -201,7 +205,7 @@ export function MediaBoxTvPlayer({
   // Запрос текущих списков настроек и активных значений из плеера Liftw
   const queryDonorSettings = useCallback(() => {
     try {
-      const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+      const ifr = donorIframeRef.current;
       if (ifr && ifr.contentWindow) {
         ['sound', 'quality', 'cc'].forEach((key) => {
           ifr.contentWindow!.postMessage({ req: 'setting ls', key }, '*');
@@ -382,7 +386,7 @@ export function MediaBoxTvPlayer({
   const handleTriggerPlay = useCallback(() => {
     const sendSeekPlay = () => {
       try {
-        const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+        const ifr = donorIframeRef.current;
         if (ifr && ifr.contentWindow) {
           const tc = Math.floor(broadcastTimecodeRef.current || 0);
           if (tc > 5) {
@@ -535,7 +539,7 @@ export function MediaBoxTvPlayer({
       try {
         // Принимаем события только от нашего донорского iframe:
         // посторонние фреймы (реклама и т.п.) не должны управлять эфиром
-        const donorFrame = document.querySelector<HTMLIFrameElement>('#video-iframe');
+        const donorFrame = donorIframeRef.current;
         if (!donorFrame || !donorFrame.contentWindow || e.source !== donorFrame.contentWindow) return;
 
         let data: any = e.data;
@@ -665,7 +669,7 @@ export function MediaBoxTvPlayer({
 
         // Если донор встал на паузу от клавиатуры или внешнего клика — мгновенно продолжаем воспроизведение
         if (data.event === 'pause' || data.type === 'pause' || data.status === 'pause') {
-          const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+          const ifr = donorIframeRef.current;
           if (ifr && ifr.contentWindow) {
             ifr.contentWindow.postMessage({ event: 'play' }, '*');
             ifr.contentWindow.postMessage({ api: 'play' }, '*');
@@ -677,7 +681,7 @@ export function MediaBoxTvPlayer({
         // Игнорируем эхо-сики во время стартового окна (первые 4 с) и до подтвержденного старта воспроизведения.
         const isStartupSeekPhase = !isLivePlayingRef.current || !livePlayStartAtRef.current || (Date.now() - livePlayStartAtRef.current < 4000);
         if (!isStartupSeekPhase && (data.event === 'seek' || data.event === 'seeking' || data.type === 'seek' || data.action === 'seek')) {
-          const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+          const ifr = donorIframeRef.current;
           if (ifr && ifr.contentWindow) {
             // Живая эфирная точка: elapsedSec мог замерзнуть вместе с уснувшим OSD-таймером
             const currentLiveSec = getLiveGridSec();
@@ -723,7 +727,7 @@ export function MediaBoxTvPlayer({
               currentLiveSec > 60
             ) {
               initialSeekConfirmedRef.current = true;
-              const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+              const ifr = donorIframeRef.current;
               if (ifr && ifr.contentWindow) {
                 ifr.contentWindow.postMessage({ event: 'seek', time: safeSeekSec }, '*');
                 ifr.contentWindow.postMessage({ api: 'seek', set: safeSeekSec }, '*');
@@ -753,7 +757,7 @@ export function MediaBoxTvPlayer({
               lastLiveSyncSeekRef.current = Date.now();
               livePlayStartAtRef.current = 0; // Для перезагруженного фрейма возобновляем warm-up guard
               resyncAttemptsRef.current += 1;
-              const ifr = document.querySelector<HTMLIFrameElement>('#video-iframe');
+              const ifr = donorIframeRef.current;
               if (ifr) {
                 // Донор Liftw не поддерживает postMessage 'seek' в iframe: перезагружаем src
                 // с актуальным эфирным таймкодом start=<safeSeekSec>&time=<safeSeekSec>&t=<safeSeekSec>
@@ -1315,6 +1319,7 @@ export function MediaBoxTvPlayer({
                     targetEpisode={isSeries && currentItem.season ? { season: currentItem.season, episode: currentItem.episode || '1' } : undefined}
                     isTv={true}
                     onReady={handlePlayerReady}
+                    externalIframeRef={donorIframeRef}
                   />
                 )}
 

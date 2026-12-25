@@ -138,16 +138,24 @@ export function AppleMusic() {
     });
   }, []);
 
-  // Refresh audio offline cache stats
+  // Refresh audio offline cache stats.
+  // Проверки оффлайн-кэша параллелим: раньше последовательные await по всем
+  // трекам превращали обновление бейджей в N последовательных чтений IndexedDB.
   const refreshCacheStats = useCallback(async () => {
     const stats = await audioOfflineManager.getAudioCacheStats();
     setCacheStats(stats);
+    const checked = await Promise.all(
+      favTracks.map(async (t) => {
+        if (!t.audioUrl && !t.id) return null;
+        const cached = await audioOfflineManager.isAudioCached(t.audioUrl, t.id);
+        return cached ? t : null;
+      })
+    );
     const urls = new Set<string>();
-    for (const t of favTracks) {
-      if ((t.audioUrl || t.id) && (await audioOfflineManager.isAudioCached(t.audioUrl, t.id))) {
-        if (t.audioUrl) urls.add(t.audioUrl);
-        if (t.id) urls.add(t.id);
-      }
+    for (const t of checked) {
+      if (!t) continue;
+      if (t.audioUrl) urls.add(t.audioUrl);
+      if (t.id) urls.add(t.id);
     }
     setCachedUrls(urls);
   }, [favTracks]);

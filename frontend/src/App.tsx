@@ -229,14 +229,17 @@ function BottomNav({ isAdultApp = false }: { isAdultApp?: boolean }) {
           key={item.id}
           type="button"
           onClick={item.onClick}
+          aria-label={item.label}
+          aria-current={item.isActive ? 'page' : undefined}
           className="flex-1 flex flex-col items-center justify-center py-1 gap-0.5 text-[10px] font-semibold transition-all cursor-pointer active:scale-95 border-none bg-transparent"
-          style={{ 
+          style={{
             color: item.isActive ? 'var(--button-color)' : 'var(--text-color)',
             opacity: item.isActive ? 1 : 0.6
           }}
         >
           {item.icon}
-          <span className="truncate max-w-[50px]">{item.label}</span>
+          {/* Лейбл только у активного таба: 7 вкладок с текстом не влазят на 360px */}
+          {item.isActive && <span className="leading-none whitespace-nowrap">{item.label}</span>}
         </button>
       ))}
     </nav>

@@ -19,6 +19,9 @@ interface PlayerProps {
   onClose?: () => void;
   onMinimize?: () => void;
   isTv?: boolean;
+  // Внешний ref на внутренний iframe: родитель (ТВ-плеер) шлёт postMessage-команды
+  // донору напрямую, без поиска по DOM через глобальный id.
+  externalIframeRef?: React.RefObject<HTMLIFrameElement | null>;
 }
 
 /**
@@ -61,7 +64,7 @@ export function sortQualities(qualities: string[]): string[] {
   });
 }
 
-export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpisode, onEpisodeChange, onFullscreenChange, onClose, onMinimize, isTv = false }: PlayerProps) {
+export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpisode, onEpisodeChange, onFullscreenChange, onClose, onMinimize, isTv = false, externalIframeRef }: PlayerProps) {
   const { t, language } = useLanguage();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -762,9 +765,11 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
         <div className="w-8 h-8 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
       </div>
 
-      <iframe 
-        ref={iframeRef}
-        id="video-iframe"
+      <iframe
+        ref={(el) => {
+          iframeRef.current = el;
+          if (externalIframeRef) externalIframeRef.current = el;
+        }}
         key={sourceKey}
         src={lockedSrc}
         onLoad={handleIframeLoad}

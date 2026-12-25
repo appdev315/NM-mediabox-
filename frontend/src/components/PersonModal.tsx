@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface PersonModalProps {
   personId: number | string;
@@ -13,6 +14,7 @@ export const PersonModal: React.FC<PersonModalProps> = ({ personId, onClose, fet
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   const { t } = useLanguage();
+  useEscapeKey(true, onClose);
 
   useEffect(() => {
     let isMounted = true;

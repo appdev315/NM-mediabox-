@@ -194,6 +194,12 @@ html.perf-low .backdrop-blur-3xl {
   backdrop-filter: none !important;
 }
 
+/* Видимый фокус для клавиатурной навигации (Enter/Space на карточках, Tab по кнопкам) */
+:focus-visible {
+  outline: 2px solid var(--button-color);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

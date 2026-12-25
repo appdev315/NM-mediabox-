@@ -2,9 +2,10 @@ const CACHE_NAME = 'mediabox-v24';
 const MAX_CACHED_ASSETS = 80;
 const IMG_CACHE_NAME = 'mediabox-img-v1';
 const AUDIO_CACHE_NAME = 'mb_offline_tracks_v1';
-const MAX_CACHED_IMAGES = 40;
+const MAX_CACHED_IMAGES = 150;
 const OFFLINE_FALLBACK = '/index.html';
 const PROXY_IMAGE_BASE = 'https://api.media-box.xyz/api/image';
+let lastImgTrimTs = 0;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -130,7 +131,13 @@ self.addEventListener('fetch', (event) => {
         if (response && (response.ok || response.type === 'opaque')) {
           const clone = response.clone();
           imgCache.put(event.request, clone).then(() => {
-            trimCache(IMG_CACHE_NAME, MAX_CACHED_IMAGES);
+            // Trim — не на каждый put: keys()-скан кэша на каждой картинке дорог.
+            // Не чаще раза в 30 сек; превышение между trim'ами безвредно (кап мягкий).
+            const now = Date.now();
+            if (now - lastImgTrimTs > 30000) {
+              lastImgTrimTs = now;
+              trimCache(IMG_CACHE_NAME, MAX_CACHED_IMAGES);
+            }
           }).catch(() => {});
           return response;
         }

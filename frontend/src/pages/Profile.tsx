@@ -4,9 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { WebApp } from '../telegram';
 import { useLanguage, LANGUAGES_CONFIG } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
-const RadioContent = lazy(() => import('./Radio').then(m => ({ default: m.RadioContent })));
-const AppleMusic = lazy(() => import('../components/AppleMusic').then(m => ({ default: m.AppleMusic })));
 // QR library loads only when the donation modal opens (keeps Profile chunk lean)
 const DonationQR = lazy(() => import('qrcode.react').then(m => ({ default: m.QRCodeSVG })));
 
@@ -14,43 +13,12 @@ export function Profile() {
   const navigate = useNavigate();
   const { language, setLanguage, t } = useLanguage();
   const { theme, setTheme } = useTheme();
-  const [activeMediaTab, setActiveMediaTab] = useState<'radio' | 'music' | null>(null);
 
   const isAdultApp = window.location.hostname === 'moviemaniak5555.xyz' || (window.location.hostname === 'localhost' && window.location.port === '3001') || window.location.search.includes('app=adult');
   const [showDonationModal, setShowDonationModal] = useState(false);
+  useEscapeKey(showDonationModal, () => setShowDonationModal(false));
   const cryptoAddress = (import.meta as any).env?.VITE_DONATION_TRC20 || 'TKA34UexUySwB4CTbPaam4WEKGQjb4sU1U';
   const user = WebApp.initDataUnsafe?.user;
-
-  if (activeMediaTab) {
-    return (
-      <div 
-        className="p-4 flex flex-col gap-4"
-        style={{ paddingTop: 'calc(1rem + env(safe-area-inset-top))' }}
-      >
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setActiveMediaTab(null)}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-sm font-bold flex items-center gap-2 transition-all cursor-pointer"
-            style={{ color: 'var(--text-color)' }}
-          >
-            <span>←</span>
-            <span>{t('back') || 'Назад'}</span>
-          </button>
-          <h1 className="text-xl font-bold" style={{ color: 'var(--text-color)' }}>
-            {activeMediaTab === 'music' ? 'MediaBox Music' : (t('tab_radio') || 'Радио')}
-          </h1>
-        </div>
-        <Suspense fallback={
-          <div className="flex items-center justify-center p-12 min-h-[300px]">
-            <div className="w-8 h-8 border-4 border-[var(--button-color)] border-t-transparent rounded-full animate-spin" />
-          </div>
-        }>
-          {activeMediaTab === 'radio' && <RadioContent />}
-          {activeMediaTab === 'music' && <AppleMusic />}
-        </Suspense>
-      </div>
-    );
-  }
 
   return (
     <div 
@@ -187,7 +155,7 @@ export function Profile() {
 
       {/* Support Creator */}
       <div className="mb-4 flex flex-col gap-2">
-        <div className="p-4 rounded-2xl flex items-center justify-between shadow-sm cursor-pointer hover:bg-black/10 transition-colors border border-orange-500/20"
+        <button type="button" className="w-full text-left p-4 rounded-2xl flex items-center justify-between shadow-sm cursor-pointer hover:bg-black/10 transition-colors border border-orange-500/20"
              style={{ backgroundColor: 'var(--hint-color)' }}
              onClick={() => setShowDonationModal(true)}
         >
@@ -201,9 +169,9 @@ export function Profile() {
             </div>
           </div>
           <div className="opacity-50 text-xl" style={{ color: 'var(--text-color)' }}>›</div>
-        </div>
+        </button>
 
-        <div className="p-4 rounded-2xl flex items-center justify-between shadow-sm cursor-pointer hover:bg-black/10 transition-colors border border-blue-500/20"
+        <button type="button" className="w-full text-left p-4 rounded-2xl flex items-center justify-between shadow-sm cursor-pointer hover:bg-black/10 transition-colors border border-blue-500/20"
              style={{ backgroundColor: 'var(--hint-color)' }}
               onClick={() => {
                 if (WebApp.platform !== 'unknown') {
@@ -223,7 +191,7 @@ export function Profile() {
             </div>
           </div>
           <div className="opacity-50 text-xl" style={{ color: 'var(--text-color)' }}>›</div>
-        </div>
+        </button>
       </div>
 
       {/* Movie Bot Link */}

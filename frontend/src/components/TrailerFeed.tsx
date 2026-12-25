@@ -106,6 +106,17 @@ export const TrailerFeed: React.FC<TrailerFeedProps> = ({ initialTrailerId, init
 
   const containerRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  // Активный YouTube-iframe: mute переключаем API-командой, НЕ сменой src
+  // (раньше смена mute-параметра в URL перезагружала видео с потерей позиции).
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const sendYtCommand = useCallback((func: 'mute' | 'unMute') => {
+    try {
+      ytIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func, args: '' }),
+        'https://www.youtube.com'
+      );
+    } catch (_) {}
+  }, []);
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
 
@@ -532,7 +543,9 @@ const MAX_FEED_ITEMS = 60;
                     {isActive ? (
                       <>
                         <iframe
-                          src={`https://www.youtube.com/embed/${item.trailerKey}?autoplay=1&mute=${isMuted ? 1 : 0}&playsinline=1&rel=0&controls=1&fs=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
+                          ref={ytIframeRef}
+                          onLoad={() => { if (!isMuted) sendYtCommand('unMute'); }}
+                          src={`https://www.youtube.com/embed/${item.trailerKey}?autoplay=1&mute=1&playsinline=1&rel=0&controls=1&fs=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
                           title={`Trailer for ${item.title}`}
                           className="w-full h-full border-0 absolute inset-0"
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
@@ -541,7 +554,9 @@ const MAX_FEED_ITEMS = 60;
                         {/* Floating Sound Toggle Pill */}
                         <button
                           onClick={() => {
-                            setIsMuted(prev => !prev);
+                            const nextMuted = !isMuted;
+                            setIsMuted(nextMuted);
+                            sendYtCommand(nextMuted ? 'mute' : 'unMute');
                             if (WebApp?.HapticFeedback) WebApp.HapticFeedback.impactOccurred('light');
                           }}
                           className="absolute top-4 left-4 z-30 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-transform active:scale-95 shadow-lg cursor-pointer"

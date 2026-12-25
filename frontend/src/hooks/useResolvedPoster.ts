@@ -6,6 +6,10 @@ import { isNonRussianLang } from '../utils/mediaUtils';
 const NEGATIVE_MARKER = '__none__';
 const CACHE_TTL_SECONDS = 2592000; // 30 days: TMDB posters are immutable
 
+// In-flight дедуп: карточки с одинаковым ключом (или ремаунт той же карточки)
+// разделяют один сетевой запрос вместо шторма параллельных fetch'ей на сетке.
+const inFlightPosterRequests = new Map<string, Promise<string | null>>();
+
 function normalizeKeyPart(s: string): string {
   return s.toLowerCase().trim().replace(/\s+/g, ' ');
 }
@@ -68,39 +72,49 @@ export function useResolvedPoster(item: any, language: string): string | null {
       }
     } catch (_) {}
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6000);
-    fetch(
-      `${CF_API_BASE}/poster/resolve?title=${encodeURIComponent(queryTitle)}&year=${encodeURIComponent(year)}&type=${encodeURIComponent(type)}`,
-      { signal: ctrl.signal }
-    )
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data: any) => {
-        if (cancelled) return;
-        if (data?.poster && typeof data.poster === 'string') {
-          try {
-            clientCache.set(cacheKey, data.poster, CACHE_TTL_SECONDS);
-          } catch (_) {}
-          setResolved(data.poster);
-        } else {
+    let shared = inFlightPosterRequests.get(cacheKey);
+    if (!shared) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      shared = (async () => {
+        try {
+          const res = await fetch(
+            `${CF_API_BASE}/poster/resolve?title=${encodeURIComponent(queryTitle)}&year=${encodeURIComponent(year)}&type=${encodeURIComponent(type)}`,
+            { signal: ctrl.signal }
+          );
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data: any = await res.json();
+          if (data?.poster && typeof data.poster === 'string') {
+            try {
+              clientCache.set(cacheKey, data.poster, CACHE_TTL_SECONDS);
+            } catch (_) {}
+            return data.poster as string;
+          }
           try {
             clientCache.set(cacheKey, NEGATIVE_MARKER, CACHE_TTL_SECONDS);
           } catch (_) {}
+          return null;
+        } catch {
+          // Keep donor poster; a later mount (new TTL window) will retry.
+          // Deliberately NOT caching failures to allow retry on next view.
+          return null;
+        } finally {
+          clearTimeout(timer);
         }
-      })
-      .catch(() => {
-        // Keep donor poster; a later mount (new TTL window) will retry.
-        // Deliberately NOT caching failures to allow retry on next view.
-      })
-      .finally(() => clearTimeout(timer));
+      })();
+      inFlightPosterRequests.set(cacheKey, shared);
+      shared.finally(() => {
+        if (inFlightPosterRequests.get(cacheKey) === shared) {
+          inFlightPosterRequests.delete(cacheKey);
+        }
+      });
+    }
+    shared.then((poster) => {
+      if (!cancelled && poster) setResolved(poster);
+    });
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
-      ctrl.abort();
     };
   }, [shouldResolve, cacheKey, queryTitle, year, type]);
 

@@ -13,6 +13,8 @@ import { useHomeState } from '../context/HomeStateContext';
 import { useResolvedPoster } from '../hooks/useResolvedPoster';
 import { MovieBottomBanner } from '../components/MovieBottomBanner';
 import { BannerAd } from '../components/BannerAd';
+import { PosterGridSkeleton } from '../components/Skeleton';
+import { favoritesManager } from '../utils/favoritesManager';
 
 interface MovieCardProps {
   item: any;
@@ -30,8 +32,7 @@ const MovieCard = React.memo(function MovieCard({
   const { t, language } = useLanguage();
   const resolvedPoster = useResolvedPoster(item, language);
   const displayPoster = resolvedPoster || item?.poster;
-  if (!item || !item.id) return null;
-  const targetMediaType = item.type || mediaType;
+  const targetMediaType = item?.type || mediaType;
 
   const itemTitle = (language !== 'ru-RU' && (item.origin_name || item.original_title || item.original_name))
     ? (item.origin_name || item.original_title || item.original_name)
@@ -65,6 +66,8 @@ const MovieCard = React.memo(function MovieCard({
 
     return `${base}/w154${cleanPath} 154w, ${base}/w185${cleanPath} 185w, ${base}/w342${cleanPath} 342w`;
   }, [displayPoster]);
+
+  if (!item || !item.id) return null;
 
   const isAdultItem = item.isAdult || item.type === 'adult' || String(item.id).startsWith('ep_') || String(item.id).startsWith('rt_');
 
@@ -185,6 +188,29 @@ export function Home() {
   const [sortBy, setSortBy] = useState<'popularity.desc' | 'vote_average.desc'>('popularity.desc');
   const [searchInput, setSearchInput] = useState<string>(searchQuery);
   const [modalTrailerTarget, setModalTrailerTarget] = useState<{ id?: number; index?: number } | null>(null);
+  // «Продолжить просмотр»: локальная история уже пишется при просмотре —
+  // выводим её рядом на главной вместо дублирующего поиска в Избранном.
+  const [continueWatching] = useState<any[]>(() => {
+    try {
+      const merged: any[] = [];
+      const seen = new Set<string>();
+      const candidates = [
+        ...(favoritesManager.getHistory('movie') || []),
+        ...(favoritesManager.getHistory('series') || []),
+      ];
+      for (const item of candidates) {
+        if (!item?.id) continue;
+        const key = `${item.type || 'movie'}_${item.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(item);
+        if (merged.length >= 12) break;
+      }
+      return merged;
+    } catch (_) {
+      return [];
+    }
+  });
   const [loadingMoreCategories, setLoadingMoreCategories] = useState(false);
   const [hasMoreCategories, setHasMoreCategories] = useState(true);
   const [hasMoreItems, setHasMoreItems] = useState(true);
@@ -625,6 +651,27 @@ export function Home() {
           {/* MODE 1: Categorized Home Feed (12 cards per genre section in distinct framed containers) */}
           {isCategorizedMode ? (
             <div className="space-y-4 w-full">
+              {continueWatching.length > 0 && (
+                <section className="w-full bg-neutral-900/60 border border-white/10 rounded-2xl p-4 sm:p-5 shadow-lg">
+                  <div className="flex items-center gap-2.5 mb-4 pb-3 border-b border-white/10">
+                    <span className="text-base sm:text-lg font-extrabold tracking-tight text-white">
+                      🕒 {t('continueWatching') || 'Продолжить просмотр'}
+                    </span>
+                  </div>
+                  <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-1">
+                    {continueWatching.map((item: any) => (
+                      <div key={`${item.type || 'movie'}_${item.id}`} className="w-[104px] sm:w-[128px] shrink-0">
+                        <MovieCard
+                          item={item}
+                          mediaType={item.type === 'series' ? 'series' : 'movie'}
+                          comingSoonText={t('comingSoon') || '...'}
+                          onNavigate={handleNavigate}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
               {homeSections.map((section: any, sIdx: number) => {
                 return (
                 <div 
@@ -658,9 +705,9 @@ export function Home() {
 
                   {/* 12-Card Grid */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 w-full">
-                    {section.items.slice(0, 12).map((item: any, idx: number) => (
+                    {section.items.slice(0, 12).map((item: any) => (
                       <MovieCard
-                        key={`${item.id}_${item.type || activeTab}_${idx}`}
+                        key={`${item.type || activeTab}_${item.id}`}
                         item={item}
                         mediaType={activeTab === 'series' ? 'series' : 'movie'}
                         comingSoonText={t('comingSoon') || '...'}
@@ -768,9 +815,9 @@ export function Home() {
                     </div>
                   </div>
                 )}
-                {items.map((item, idx) => (
+                {items.map((item) => (
                   <MovieCard
-                    key={`${item.id}_${item.type || activeTab}_${idx}`}
+                    key={`${item.type || activeTab}_${item.id}`}
                     item={item}
                     mediaType={activeTab === 'series' ? 'series' : 'movie'}
                     comingSoonText={t('comingSoon') || '...'}
@@ -787,8 +834,8 @@ export function Home() {
           )}
           
           {loading && (isCategorizedMode ? homeSections.length === 0 : items.length === 0) && (
-            <div className="flex justify-center py-20">
-              <div className="w-8 h-8 border-4 border-[var(--button-color)] border-t-transparent rounded-full animate-spin"></div>
+            <div className="py-4">
+              <PosterGridSkeleton count={12} />
             </div>
           )}
 

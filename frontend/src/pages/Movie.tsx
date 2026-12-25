@@ -1063,7 +1063,11 @@ export function Movie() {
     });
     } catch (err) {
       console.error("Failed to extract stream", err);
-      alert("Failed to load stream");
+      // Тот же error-стейт, что у пустого/таймаутнувшего стрима: hero покажет
+      // unavailable-баннер, вместо блокирующего alert() поверх плеера.
+      setContentUnavailable(true);
+      setIsExtracting(false);
+      reportPlaybackError('liftw_exception');
     } finally {
       setTimeout(() => {
         document.getElementById('video-player-container')?.scrollIntoView({ behavior: 'smooth' });

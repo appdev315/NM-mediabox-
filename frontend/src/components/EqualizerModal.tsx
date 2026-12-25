@@ -7,6 +7,7 @@ import {
   type EqualizerSettings
 } from '../utils/audioEqualizerManager';
 import { WebApp } from '../telegram';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface EqualizerModalProps {
   isOpen: boolean;
@@ -20,6 +21,8 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ isOpen, onClose 
   useEffect(() => {
     return audioEqualizerManager.subscribe(setSettings);
   }, []);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 

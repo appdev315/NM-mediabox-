@@ -18,6 +18,8 @@ export function Favorites() {
 
   const [activeTab, setActiveTab] = useState('movie');
   const [mode, setMode] = useState<'favorites' | 'history'>('history');
+  // Порционная отрисовка: тяжёлые списки не рендерим целиком в DOM.
+  const [visibleCount, setVisibleCount] = useState(60);
   
   const [favMovies, setFavMovies] = useState<any[]>([]);
   const [favSeries, setFavSeries] = useState<any[]>([]);
@@ -47,17 +49,34 @@ export function Favorites() {
 
   useEffect(() => {
     loadData();
-    // Неблокирующая гидрация закладок из облака D1
-    favoritesManager.hydrateFromCloud('movie').then(items => setFavMovies(items));
-    favoritesManager.hydrateFromCloud('series').then(items => setFavSeries(items));
-    favoritesManager.hydrateFromCloud('radio').then(items => setFavRadio(items));
-    favoritesManager.hydrateFromCloud('music').then(items => setFavMusic(items));
-    // Неблокирующее слияние позиций и недавних записей истории из облака D1
-    favoritesManager.hydrateHistoryFromCloud('movie').then(items => setHistoryMovies(items));
-    favoritesManager.hydrateHistoryFromCloud('series').then(items => setHistorySeries(items));
-    favoritesManager.hydrateHistoryFromCloud('radio').then(items => setHistoryRadio(items));
-    favoritesManager.hydrateHistoryFromCloud('music').then(items => setHistoryMusic(items));
+    // Неблокирующая гидрация закладок и истории из облака D1.
+    // cancelled-флаг: компонент мог размонтироваться, пока запросы в полёте, —
+    // без него поздний ответ писал состояние в уже уничтоженное дерево.
+    let cancelled = false;
+    const applyIfMounted = (
+      promise: Promise<any[]>,
+      setter: React.Dispatch<React.SetStateAction<any[]>>
+    ) => {
+      promise.then((items) => {
+        if (!cancelled) setter(items);
+      }).catch(() => {});
+    };
+    applyIfMounted(favoritesManager.hydrateFromCloud('movie'), setFavMovies);
+    applyIfMounted(favoritesManager.hydrateFromCloud('series'), setFavSeries);
+    applyIfMounted(favoritesManager.hydrateFromCloud('radio'), setFavRadio);
+    applyIfMounted(favoritesManager.hydrateFromCloud('music'), setFavMusic);
+    applyIfMounted(favoritesManager.hydrateHistoryFromCloud('movie'), setHistoryMovies);
+    applyIfMounted(favoritesManager.hydrateHistoryFromCloud('series'), setHistorySeries);
+    applyIfMounted(favoritesManager.hydrateHistoryFromCloud('radio'), setHistoryRadio);
+    applyIfMounted(favoritesManager.hydrateHistoryFromCloud('music'), setHistoryMusic);
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [activeTab, mode]);
 
   const removeItem = (e: React.MouseEvent, id: string | number, type: 'movie' | 'series' | 'radio' | 'music', audioUrl?: string) => {
     e.stopPropagation();
@@ -83,10 +102,21 @@ export function Favorites() {
     } catch (_) {}
   };
 
+  // Подтверждение в стиле Telegram (WebApp.showConfirm), в обычном браузере — window.confirm.
+  const confirmAction = (message: string, onConfirm: () => void) => {
+    if (WebApp?.showConfirm && WebApp.platform !== 'unknown') {
+      WebApp.showConfirm(message, (ok: boolean) => {
+        if (ok) onConfirm();
+      });
+    } else if (window.confirm(message)) {
+      onConfirm();
+    }
+  };
+
   const clearCurrentList = () => {
     if (mode === 'favorites') {
       const confirmMsg = t('confirmClearFavorites') || 'Вы уверены, что хотите очистить всё избранное?';
-      if (window.confirm(confirmMsg)) {
+      confirmAction(confirmMsg, () => {
         try {
           favoritesManager.clearCloud(activeTab).catch(() => {});
           const key = activeTab === 'movie' ? 'favorites_movies' :
@@ -103,10 +133,10 @@ export function Favorites() {
         } catch (e) {
           console.error(e);
         }
-      }
+      });
     } else {
       const confirmMsg = t('confirmClearHistory') || 'Вы уверены, что хотите очистить всю историю просмотров?';
-      if (window.confirm(confirmMsg)) {
+      confirmAction(confirmMsg, () => {
         try {
           stop(); // Stop active radio playback
           favoritesManager.clearCloudHistory().catch(() => {});
@@ -121,7 +151,7 @@ export function Favorites() {
         } catch (e) {
           console.error(e);
         }
-      }
+      });
     }
   };
 
@@ -157,21 +187,41 @@ export function Favorites() {
 
     if (list.length === 0) {
       return (
-        <div className="text-center mt-12 opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
-          {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История просмотров пуста')}
+        <div className="text-center mt-12 flex flex-col items-center gap-4">
+          <div className="opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
+            {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История просмотров пуста')}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-transform cursor-pointer"
+            style={{ backgroundColor: 'var(--button-color)', color: 'var(--button-text-color)' }}
+          >
+            {t('home') || 'На главную'}
+          </button>
         </div>
       );
     }
 
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-3 sm:gap-4 w-full">
-        {list.map((item: any, idx) => (
+        {list.slice(0, visibleCount).map((item: any, idx) => (
           <React.Fragment key={`${item.id}-${idx}`}>
-            <div 
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={item.title || item.name || ''}
               onPointerDown={() => prewarmStream(item.id, item)}
               onClick={() => {
                 prewarmStream(item.id, item);
                 navigate(`/movie/${item.id}?type=${item.type || type}`);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  prewarmStream(item.id, item);
+                  navigate(`/movie/${item.id}?type=${item.type || type}`);
+                }
               }}
               className="flex flex-col gap-2 cursor-pointer group relative"
             >
@@ -190,7 +240,8 @@ export function Favorites() {
                 <button 
                   className="absolute top-2 right-2 w-7 h-7 bg-black/80 rounded-full hover:scale-110 transition-transform shadow-md text-white font-bold leading-none flex items-center justify-center text-xs z-20 active:scale-95"
                   onClick={(e) => removeItem(e, item.id, type)}
-                  title={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
+                  aria-label={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
+                title={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
                 >
                   ✕
                 </button>
@@ -218,8 +269,18 @@ export function Favorites() {
 
     if (list.length === 0) {
       return (
-        <div className="text-center mt-12 opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
-          {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История просмотров пуста')}
+        <div className="text-center mt-12 flex flex-col items-center gap-4">
+          <div className="opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
+            {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История просмотров пуста')}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-transform cursor-pointer"
+            style={{ backgroundColor: 'var(--button-color)', color: 'var(--button-text-color)' }}
+          >
+            {t('home') || 'На главную'}
+          </button>
         </div>
       );
     }
@@ -227,12 +288,21 @@ export function Favorites() {
     return (
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-          {list.map((item: any) => {
+          {list.slice(0, visibleCount).map((item: any) => {
             const isActive = currentTrack?.id === item.id;
 
             return (
-              <div 
-                key={item.id} 
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                aria-label={item.name || ''}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handlePlayRadio(item);
+                  }
+                }}
                 onClick={() => handlePlayRadio(item)}
                 className="p-2 rounded-xl flex flex-col items-center justify-center text-center gap-1 transition-all cursor-pointer border relative hover:scale-[0.99]"
                 style={{ 
@@ -243,7 +313,8 @@ export function Favorites() {
                 <button 
                   className="absolute top-1.5 right-1.5 w-5 h-5 bg-black/80 rounded-full hover:scale-110 transition-transform shadow-md text-white font-bold leading-none flex items-center justify-center text-[10px] z-20 active:scale-95"
                   onClick={(e) => removeItem(e, item.id, 'radio')}
-                  title={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
+                  aria-label={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
+                title={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
                 >
                   ✕
                 </button>
@@ -316,21 +387,40 @@ export function Favorites() {
 
     if (list.length === 0) {
       return (
-        <div className="text-center mt-12 opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
-          {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История прослушиваний пуста')}
+        <div className="text-center mt-12 flex flex-col items-center gap-4">
+          <div className="opacity-50 font-bold" style={{ color: 'var(--text-color)' }}>
+            {mode === 'favorites' ? (t('emptyFavorites') || 'В избранном пока ничего нет') : (t('emptyHistory') || 'История прослушиваний пуста')}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/music')}
+            className="px-4 py-2 rounded-xl text-xs font-bold active:scale-95 transition-transform cursor-pointer"
+            style={{ backgroundColor: 'var(--button-color)', color: 'var(--button-text-color)' }}
+          >
+            {t('tab_music') || 'Музыка'}
+          </button>
         </div>
       );
     }
 
     return (
       <div className="flex flex-col gap-2">
-        {list.map((item: any) => {
+        {list.slice(0, visibleCount).map((item: any) => {
           const norm = normalizeMusicItem(item);
           const isActive = currentTrack?.id === norm.id && isPlaying;
 
           return (
             <div
               key={norm.id}
+              role="button"
+              tabIndex={0}
+              aria-label={norm.title || ''}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handlePlayMusic(item);
+                }
+              }}
               onClick={() => handlePlayMusic(item)}
               className="flex items-center gap-3 p-2.5 rounded-2xl cursor-pointer active:scale-[0.99] transition-all border"
               style={{
@@ -366,6 +456,7 @@ export function Favorites() {
               <button
                 className="w-6 h-6 sm:w-7 sm:h-7 bg-black/70 rounded-full hover:scale-110 transition-transform text-white font-bold flex items-center justify-center flex-shrink-0 text-[10px] z-20 active:scale-90"
                 onClick={(e) => removeItem(e, item.id, 'music', norm.url || item.audioUrl || item.url)}
+                aria-label={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
                 title={mode === 'favorites' ? (t('removeFromFavorites') || 'Удалить из избранного') : (t('removeFromHistory') || 'Удалить из истории')}
               >
                 ✕
@@ -468,6 +559,22 @@ export function Favorites() {
         {activeTab === 'series' && renderTmdbList('series')}
         {activeTab === 'radio' && renderRadioList()}
         {activeTab === 'music' && renderMusicList()}
+        {currentList.length > visibleCount && (
+          <div className="flex justify-center py-6">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((count) => count + 60)}
+              className="px-5 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95 cursor-pointer border"
+              style={{
+                backgroundColor: 'var(--hint-color)',
+                color: 'var(--text-color)',
+                borderColor: 'rgba(255,255,255,0.12)',
+              }}
+            >
+              {t('showMore') || 'Показать ещё'} ({Math.min(visibleCount, currentList.length)} / {currentList.length})
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

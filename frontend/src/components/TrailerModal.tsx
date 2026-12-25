@@ -1,5 +1,6 @@
 import React from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface TrailerModalProps {
   videoKey: string;
@@ -9,6 +10,7 @@ interface TrailerModalProps {
 
 export const TrailerModal: React.FC<TrailerModalProps> = ({ videoKey, title, onClose }) => {
   const { t } = useLanguage();
+  useEscapeKey(true, onClose);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 animate-fade-in">
