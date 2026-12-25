@@ -15,10 +15,6 @@ import {
   getChannelUpcomingSchedule,
   getItemTitle,
   getChannelName,
-  getChannelPool,
-  formatTimecode,
-  formatTimeRemaining,
-  formatClockTime,
   TV_CHANNELS
 } from '../utils/tvSchedule';
 
@@ -75,17 +71,31 @@ export function MediaBoxTvPlayer({
     lastScheduleTickRef.current = Date.now();
   }, [scheduleState]);
 
+  // Сессионный сдвиг сетки (секунды): фактическая длительность стрима донора часто
+  // НЕ равна каталожной durationSec слота (у сериалов систематически короче), поэтому
+  // донор завершается раньше конца слота и шлёт 'ended'. Раньше ручной advance ломался
+  // о wall-clock эффекты ниже: они возвращали состояние к настенному расписанию, и эфир
+  // дёргался назад на предыдущий тайтл. Теперь advance только сдвигает сетку вперёд
+  // на остаток слота, а ВСЕ чтения расписания в компоненте идут через
+  // getEffectiveSchedule() — ручное и wall-clock состояния совпадают по построению.
+  const gridOffsetRef = useRef(0);
+  const getEffectiveSchedule = useCallback(
+    () => getChannelScheduleState(channel, undefined, Math.floor(Date.now() / 1000) + gridOffsetRef.current),
+    [channel]
+  );
+
   // Немедленный сброс и синхронизация состояния эфира при смене канала
   const prevChannelIdRef = useRef(channel.id);
   useEffect(() => {
     if (prevChannelIdRef.current !== channel.id) {
       prevChannelIdRef.current = channel.id;
-      setScheduleState(getChannelScheduleState(channel));
+      gridOffsetRef.current = 0;
+      setScheduleState(getEffectiveSchedule());
       setStreamError(false);
       setIsLoadingStream(true);
       setIframeUrl(null);
     }
-  }, [channel.id]);
+  }, [channel.id, getEffectiveSchedule]);
 
   // «Живая» эфирная точка сетки: elapsedSec замерзает, когда OSD спит и минуточный таймер
   // сетки не работает. Для watchdog'ов (anti-seek, live sync) это давало устаревший таймкод —
@@ -498,43 +508,30 @@ export function MediaBoxTvPlayer({
     };
   }, [onClose]);
 
-  // Бесшовный переход к следующему тайтлу эфира при досрочном окончании стрима или 404
+  // Бесшовный переход к следующему тайтлу эфира при досрочном окончании стрима или 404.
+  // Не конструируем состояние вручную: сдвигаем сетку на остаток текущего слота,
+  // следующему тайтлу достаётся эфирная точка ~0 в сдвинутой сетке, а все wall-clock
+  // эффекты читают ту же сетку через getEffectiveSchedule — отката назад не происходит.
   const advanceToNextItem = useCallback(() => {
-    setScheduleState(prev => {
-      const pool = getChannelPool(channel);
-      const nextIndex = (prev.slotIndex + 1) % (pool.length || 1);
-      const next = prev.nextItem || pool[nextIndex];
-      const afterNext = pool[(nextIndex + 1) % (pool.length || 1)] || next;
-      const targetDuration = next?.durationSec || 7200;
-      const nowSec = Math.floor(Date.now() / 1000);
-
-      return {
-        ...prev,
-        currentItem: next,
-        initialTimecode: 0,
-        elapsedSec: 0,
-        remainingSec: targetDuration,
-        durationSec: targetDuration,
-        progressPercent: 0,
-        nextItem: afterNext,
-        nextStartTime: nowSec + targetDuration,
-        formattedElapsed: '0:00',
-        formattedDuration: formatTimecode(targetDuration),
-        formattedTimeRemaining: formatTimeRemaining(targetDuration, language),
-        formattedNextTime: formatClockTime(nowSec + targetDuration),
-        slotIndex: nextIndex
-      };
-    });
+    const fresh = getEffectiveSchedule();
+    const state = scheduleStateRef.current;
+    if (fresh.currentItem.id !== state.currentItem.id || fresh.slotIndex !== state.slotIndex) {
+      // Сетка уже уехала вперёд (естественная граница слота или повторный вызов):
+      // просто принимаем актуальное состояние, сдвиг не нужен.
+      setScheduleState(fresh);
+    } else {
+      gridOffsetRef.current += Math.max(0, fresh.remainingSec);
+      lastScheduleTickRef.current = Date.now();
+      setScheduleState(getEffectiveSchedule());
+    }
     actualDurationRef.current = null;
     resyncAttemptsRef.current = 0;
     initialSeekConfirmedRef.current = false;
     livePlayStartAtRef.current = 0;
-  }, [channel, language]);
+  }, [getEffectiveSchedule]);
 
   // 2. ЗАЩИТА ОТ ПАУЗЫ И ПЕРЕМОТКИ (Anti-Pause & Anti-Seek Watchdog):
   useEffect(() => {
-    let clickTimer: any = null;
-
     const handleTvMessage = (e: MessageEvent) => {
       try {
         // Принимаем события только от нашего донорского iframe:
@@ -560,7 +557,7 @@ export function MediaBoxTvPlayer({
 
         // Фиксация естественного завершения потока донором: бесшовный переход на следующий слот сетки
         if (data.event === 'ended' || data.type === 'ended' || data.status === 'ended') {
-          const fresh = getChannelScheduleState(channel);
+          const fresh = getEffectiveSchedule();
           if (
             fresh.currentItem.id === scheduleStateRef.current.currentItem.id && 
             fresh.slotIndex === scheduleStateRef.current.slotIndex && 
@@ -782,9 +779,8 @@ export function MediaBoxTvPlayer({
     window.addEventListener('message', handleTvMessage);
     return () => {
       window.removeEventListener('message', handleTvMessage);
-      if (clickTimer) clearTimeout(clickTimer);
     };
-  }, [queryDonorSettings, sendDonorSetting, getLiveGridSec, advanceToNextItem]);
+  }, [queryDonorSettings, sendDonorSetting, getLiveGridSec, advanceToNextItem, getEffectiveSchedule]);
 
   // 3. ОПТИМИЗАЦИЯ CPU (SLEEP MODE ДЛЯ ТАЙМЕРА):
   // Таймер 1 сек работает ИСКЛЮЧИТЕЛЬНО пока открыто OSD (isControlsVisible === true).
@@ -795,7 +791,7 @@ export function MediaBoxTvPlayer({
 
     if (!isInitialOsdRef.current) {
       // Синхронизируем состояние немедленно при пробуждении OSD (после сна)
-      setScheduleState(getChannelScheduleState(channel));
+      setScheduleState(getEffectiveSchedule());
     }
     isInitialOsdRef.current = false;
 
@@ -804,7 +800,7 @@ export function MediaBoxTvPlayer({
       // душит интервалы, а актуальное состояние подтянет visibility-эффект №5).
       if (document.hidden) return;
       setScheduleState(prevState => {
-        const fresh = getChannelScheduleState(channel);
+        const fresh = getEffectiveSchedule();
         if (fresh.currentItem.id !== prevState.currentItem.id || 
             fresh.currentItem.episode !== prevState.currentItem.episode ||
             fresh.slotIndex !== prevState.slotIndex) {
@@ -829,12 +825,12 @@ export function MediaBoxTvPlayer({
   // вместе с секундным интервалом OSD — лишняя работа главного потока вхолостую.
   const scheduleItemKey = `${scheduleState.currentItem.id}:${scheduleState.currentItem.episode ?? ''}:${scheduleState.nextItem?.id ?? ''}`;
   useEffect(() => {
-    const fresh = getChannelScheduleState(channel);
+    const fresh = getEffectiveSchedule();
     const remainingSec = fresh.remainingSec;
     const timers: ReturnType<typeof setTimeout>[] = [];
 
     timers.push(setTimeout(() => {
-      setScheduleState(getChannelScheduleState(channel));
+      setScheduleState(getEffectiveSchedule());
     }, Math.max(1000, remainingSec * 1000)));
 
     // 4.1 Упреждающий прогрев следующего тайтла: точный таймер на (remaining-45)с,
@@ -865,7 +861,7 @@ export function MediaBoxTvPlayer({
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        setScheduleState(getChannelScheduleState(channel));
+        setScheduleState(getEffectiveSchedule());
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
