@@ -16,6 +16,32 @@ import { BannerAd } from '../components/BannerAd';
 import { PosterGridSkeleton } from '../components/Skeleton';
 import { favoritesManager } from '../utils/favoritesManager';
 
+// «Продолжить просмотр»: чередуем фильмы и сериалы вместо «сначала все фильмы» —
+// иначе при ≥12 фильмов в истории сериалы никогда не попадали в лимит секции.
+function buildContinueWatching(limit = 12): any[] {
+  const pick = (type: 'movie' | 'series') =>
+    (favoritesManager.getHistory(type) || [])
+      .filter((i: any) => i?.id)
+      .map((i: any) => ({ ...i, type: i.type === 'tv' ? 'series' : (i.type || type) }));
+  const movies = pick('movie');
+  const series = pick('series');
+  const merged: any[] = [];
+  const seen = new Set<string>();
+  let mi = 0;
+  let si = 0;
+  while (merged.length < limit && (mi < movies.length || si < series.length)) {
+    const take = (item: any) => {
+      const key = `${item.type}_${item.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(item);
+    };
+    if (mi < movies.length) take(movies[mi++]);
+    if (merged.length < limit && si < series.length) take(series[si++]);
+  }
+  return merged;
+}
+
 interface MovieCardProps {
   item: any;
   mediaType: string;
@@ -190,27 +216,19 @@ export function Home() {
   const [modalTrailerTarget, setModalTrailerTarget] = useState<{ id?: number; index?: number } | null>(null);
   // «Продолжить просмотр»: локальная история уже пишется при просмотре —
   // выводим её рядом на главной вместо дублирующего поиска в Избранном.
-  const [continueWatching] = useState<any[]>(() => {
-    try {
-      const merged: any[] = [];
-      const seen = new Set<string>();
-      const candidates = [
-        ...(favoritesManager.getHistory('movie') || []),
-        ...(favoritesManager.getHistory('series') || []),
-      ];
-      for (const item of candidates) {
-        if (!item?.id) continue;
-        const key = `${item.type || 'movie'}_${item.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(item);
-        if (merged.length >= 12) break;
-      }
-      return merged;
-    } catch (_) {
-      return [];
-    }
-  });
+  const [continueWatching, setContinueWatching] = useState<any[]>(() => buildContinueWatching());
+  // Облачная гидрация (как в Favorites): подтягивает позиции с других устройств
+  // и перечитывает локальную историю после записи сериалов.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([
+      favoritesManager.hydrateHistoryFromCloud('movie'),
+      favoritesManager.hydrateHistoryFromCloud('series'),
+    ]).then(() => {
+      if (!cancelled) setContinueWatching(buildContinueWatching());
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const [loadingMoreCategories, setLoadingMoreCategories] = useState(false);
   const [hasMoreCategories, setHasMoreCategories] = useState(true);
   const [hasMoreItems, setHasMoreItems] = useState(true);

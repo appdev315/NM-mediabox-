@@ -63,5 +63,6 @@ export function usePlaybackResilience(options: UsePlaybackResilienceOptions = {}
   return {
     savedTimecode,
     saveTimecode,
+    getSavedTimecode,
   };
 }

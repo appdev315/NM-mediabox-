@@ -131,7 +131,46 @@ export function Movie() {
     return String(id);
   }, [id, isTvSeries, activeSeason, activeEpisode]);
 
-  const { savedTimecode, saveTimecode } = usePlaybackResilience({ mediaId: currentMediaKey });
+  const { savedTimecode, saveTimecode, getSavedTimecode } = usePlaybackResilience({ mediaId: currentMediaKey });
+
+  // Единая точка записи в историю: кнопка Watch, выбор эпизода, смена сезона
+  // и timeupdate пишут одну и ту же карточку, иначе сериалы не попадали
+  // в локальную историю при запуске через пикер серий.
+  const recordHistory = useCallback((season?: string, episode?: string, timecodeOverride?: number) => {
+    if (!movie?.id) return;
+    const s = isTvSeries ? (season || activeSeasonRef.current || activeSeason || undefined) : undefined;
+    const e = isTvSeries ? (episode || activeEpisodeRef.current || activeEpisode || undefined) : undefined;
+    let timecode = timecodeOverride;
+    if (typeof timecode !== 'number' && s && e && id) {
+      timecode = getSavedTimecode(`${id}_s${s}_e${e}`) ?? undefined;
+    }
+    if (typeof timecode !== 'number') timecode = savedTimecode || 0;
+    if (!timecode) {
+      // Не затираем сохранённую позицию нулём: у легаси-записей нет season/episode,
+      // а для уже смотренного эпизода getSavedTimecode выше не сработал (нет кэша).
+      const existing = favoritesManager.getHistory(favType).find((i: any) => String(i?.id) === String(movie.id));
+      const sameEpisode = !existing?.season && !existing?.episode
+        || (String(existing.season) === String(s) && String(existing.episode) === String(e));
+      if (existing && sameEpisode && typeof existing.timecode === 'number' && existing.timecode > 0) {
+        timecode = existing.timecode;
+      }
+    }
+    try {
+      favoritesManager.addHistory(favType, {
+        id: movie.id,
+        title: movie.title || movie.name,
+        poster: movie.poster,
+        type: favType,
+        year: movie.year,
+        rating: movie.rating,
+        ...(s ? { season: s } : {}),
+        ...(e ? { episode: e } : {}),
+        timecode,
+      });
+    } catch (err) {
+      console.error('Failed to save to history:', err);
+    }
+  }, [id, movie, favType, isTvSeries, activeSeason, activeEpisode, savedTimecode, getSavedTimecode]);
 
   const sortedSeasons = useMemo<string[]>(() => {
     if (liftwEpisodes && Object.keys(liftwEpisodes).length > 0) {
@@ -401,10 +440,9 @@ export function Movie() {
             const now = Date.now();
             if (now - lastHistorySyncRef.current > 15000 && movie?.id) {
               lastHistorySyncRef.current = now;
-              favoritesManager.syncHistoryToCloud(favType, {
-                id: movie.id,
-                timecode: Math.floor(time)
-              });
+              // recordHistory пишет и локальную карточку (иначе сериал не виден
+              // в «Продолжить просмотр» до облачной гидрации), и облако.
+              recordHistory(undefined, undefined, Math.floor(time));
             }
           }
         }
@@ -440,7 +478,7 @@ export function Movie() {
 
     window.addEventListener('message', handlePlayerMessage);
     return () => window.removeEventListener('message', handlePlayerMessage);
-  }, [currentMediaKey, favType, iframeUrl, movie?.id, saveTimecode, sources]);
+  }, [currentMediaKey, favType, iframeUrl, movie?.id, saveTimecode, sources, recordHistory]);
 
   // Season browsing is silent — updates UI dropdowns without triggering video playback.
   const handleSeasonEpisodeChange = (season: string, episode: string) => {
@@ -455,6 +493,8 @@ export function Movie() {
     setIsMovieMinimized(false);
     const season = activeSeason || sortedSeasons[0] || '1';
     handleSeasonEpisodeChange(season, episode);
+    // Запуск серии через пикер эпизодов: без этого history_series не писалась.
+    recordHistory(season, episode);
     userSelectedRef.current = true;
     userSelectedAtRef.current = Date.now();
     setTargetEpisode({ season, episode, token: Date.now() });
@@ -775,20 +815,8 @@ export function Movie() {
     // Stop background music/radio strictly when the user initiates video playback
     stopAudio();
 
-    // Add to history
-    try {
-      favoritesManager.addHistory(favType, {
-        id: movie.id,
-        title: movie.title,
-        poster: movie.poster,
-        type: favType,
-        year: movie.year,
-        rating: movie.rating,
-        timecode: savedTimecode || 0
-      });
-    } catch (e) {
-      console.error('Failed to save to history:', e);
-    }
+    // Add to history (единый helper: фильмы и сериалы)
+    recordHistory();
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -1451,6 +1479,7 @@ export function Movie() {
               const sortedAvail = sortNumericKeys(availableEpisodes);
               const targetEp = sortedAvail[0] || "1";
               handleSeasonEpisodeChange(season, targetEp);
+              recordHistory(season, targetEp);
               userSelectedRef.current = true;
               userSelectedAtRef.current = Date.now();
               setTargetEpisode({ season, episode: targetEp, token: Date.now() });
