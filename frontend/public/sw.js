@@ -1,5 +1,6 @@
-const CACHE_NAME = 'mediabox-v24';
-const MAX_CACHED_ASSETS = 80;
+const CACHE_NAME = 'mediabox-v25';
+const SHELL_CACHE_NAME = 'mediabox-shell-v1';
+const MAX_CACHED_ASSETS = 200;
 const IMG_CACHE_NAME = 'mediabox-img-v1';
 const AUDIO_CACHE_NAME = 'mb_offline_tracks_v1';
 const MAX_CACHED_IMAGES = 150;
@@ -8,11 +9,26 @@ const PROXY_IMAGE_BASE = 'https://api.media-box.xyz/api/image';
 let lastImgTrimTs = 0;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(['/favicon.svg', OFFLINE_FALLBACK]);
-    })
-  );
+  event.waitUntil((async () => {
+    try {
+      // Precache всего приложения по манифесту сборки: после первого онлайнового
+      // запуска все lazy-роуты доступны офлайн, а не только Home из главного бандла.
+      const res = await fetch('/precache-manifest.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('precache manifest ' + res.status);
+      const manifest = await res.json();
+      if (!Array.isArray(manifest) || manifest.length === 0) throw new Error('precache manifest empty');
+      const shell = await caches.open(SHELL_CACHE_NAME);
+      await shell.addAll(manifest);
+      // Чистка протухших хэшей от предыдущих деплоев внутри shell-кэша
+      const keep = new Set(manifest.map((u) => new URL(u, self.location.origin).href));
+      const keys = await shell.keys();
+      await Promise.all(keys.filter((k) => !keep.has(k.request.url)).map((k) => shell.delete(k)));
+    } catch (_) {
+      // Фолбэк, если манифест недоступен: минимум для офлайн-старта
+      const cache = await caches.open(CACHE_NAME);
+      await cache.addAll(['/favicon.svg', OFFLINE_FALLBACK]);
+    }
+  })());
   self.skipWaiting();
 });
 
@@ -21,7 +37,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME && key !== IMG_CACHE_NAME && key !== AUDIO_CACHE_NAME) {
+          if (key !== CACHE_NAME && key !== SHELL_CACHE_NAME && key !== IMG_CACHE_NAME && key !== AUDIO_CACHE_NAME) {
             return caches.delete(key);
           }
         })

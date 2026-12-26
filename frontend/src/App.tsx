@@ -1,4 +1,4 @@
-import { useEffect, Suspense, lazy } from 'react';
+import { useEffect, Suspense, lazy, type ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { App as CapacitorApp } from '@capacitor/app';
 import { WebApp } from './telegram';
@@ -335,6 +335,13 @@ function MainAppAdultAdWatcher() {
   return <AdultAdManager />;
 }
 
+// ErrorBoundary с ключом по роуту: одна неудачная загрузка lazy-чанка
+// не должна вешать все разделы до перезагрузки страницы.
+function LocationKeyedErrorBoundary({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>;
+}
+
 function MainApp() {
   return (
     <BrowserRouter>
@@ -344,7 +351,7 @@ function MainApp() {
         <HardwareBackButtonHandler />
         <NetworkBanner />
         <div className="pb-24 min-h-screen relative flex flex-col">
-          <ErrorBoundary>
+          <LocationKeyedErrorBoundary>
             <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center"><div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" /></div>}>
               <Routes>
                 <Route path="/" element={<Home />} />
@@ -362,7 +369,7 @@ function MainApp() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
-          </ErrorBoundary>
+          </LocationKeyedErrorBoundary>
         </div>
         <BottomNav isAdultApp={false} />
         <FloatingTitle />
@@ -380,7 +387,7 @@ function AdultApp() {
       <HardwareBackButtonHandler />
       <NetworkBanner />
       <div className="pb-16 min-h-screen relative">
-        <ErrorBoundary>
+        <LocationKeyedErrorBoundary>
           <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center"><div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" /></div>}>
             <Routes>
               <Route path="/" element={<Adult />} />
@@ -392,7 +399,7 @@ function AdultApp() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
-        </ErrorBoundary>
+        </LocationKeyedErrorBoundary>
       </div>
       <BottomNav isAdultApp={true} />
       <FloatingTitle />
