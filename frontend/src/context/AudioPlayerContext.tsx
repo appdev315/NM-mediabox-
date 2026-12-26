@@ -578,55 +578,64 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           }
         }
       } else {
-        audio.play().then(() => {
+        // Музыка: после длинной паузы (>60с) прямой play() на WebKit даёт «молчаливое»
+        // воспроизведение — таймлайн идёт, звука нет: ОС успевает усыпить AudioContext
+        // и выгрузить ресурс элемента, а resume() без ожидания не успевает.
+        // Поэтому сначала дожидаемся подъёма контекста, а при длинной паузе или
+        // неподнявшемся контексте делаем мягкую перезагрузку с той же позиции.
+        const currentPos = audio.currentTime;
+        const pauseDuration = Date.now() - (lastPauseTimeRef.current || 0);
+        const stillCurrent = () => !isUserPausedRef.current && currentTrackRef.current?.id === track.id;
+        const reloadAt = async (nextSrc?: string) => {
+          if (!stillCurrent()) return;
+          pendingSeekRef.current?.cancel();
+          isRefreshingSrcRef.current = true;
+          if (nextSrc) audio.src = nextSrc;
+          const seek = seekAfterLoadedMetadata(audio, currentPos);
+          pendingSeekRef.current = seek;
+          audio.load();
+          await seek.done;
+          await audioEqualizerManager.resumeContext();
+          if (!stillCurrent()) return;
+          await audio.play();
           setIsPlaying(true);
           setIsBuffering(false);
-          syncToPeers(track, true, false);
-        }).catch((err) => {
-          console.warn('[Audio] Music unpause direct play failed, attempting soft reload:', err);
-          if (!audio.src) {
-            setIsBuffering(false);
-            return;
-          }
-          const currentPos = audio.currentTime;
-          const stillCurrent = () => !isUserPausedRef.current && currentTrackRef.current?.id === track.id;
-          const reloadAt = async (nextSrc?: string) => {
-            if (!stillCurrent()) return;
-            pendingSeekRef.current?.cancel();
-            isRefreshingSrcRef.current = true;
-            if (nextSrc) audio.src = nextSrc;
-            const seek = seekAfterLoadedMetadata(audio, currentPos);
-            pendingSeekRef.current = seek;
-            audio.load();
-            await seek.done;
+          syncToPeers(nextSrc ? { ...track, url: nextSrc } : track, true, false);
+        };
+        void (async () => {
+          try {
+            audioEqualizerManager.attachAudioElement(audio);
             await audioEqualizerManager.resumeContext();
             if (!stillCurrent()) return;
-            await audio.play();
-            setIsPlaying(true);
-            setIsBuffering(false);
-            syncToPeers(nextSrc ? { ...track, url: nextSrc } : track, true, false);
-          };
-          void (async () => {
-            try {
-              await reloadAt();
-            } catch (err2) {
-              console.warn('[Audio] Music unpause reload failed, refreshing stream URL:', err2);
-              try {
-                const refreshed = await resolveFullAudioUrl(track.artist, track.title, track.url, track.id, true);
-                if (!refreshed || !stillCurrent()) {
-                  setIsBuffering(false);
-                  return;
-                }
-                await reloadAt(refreshed);
-              } catch (_) {
+            if (pauseDuration <= 60000 && audio.src) {
+              await audio.play();
+              if (!audioEqualizerManager.isSuspendedOrInterrupted()) {
+                setIsPlaying(true);
                 setIsBuffering(false);
+                syncToPeers(track, true, false);
+                return;
               }
-            } finally {
-              isRefreshingSrcRef.current = false;
-              pendingSeekRef.current = null;
+              console.warn('[Audio] Music unpause silent-context (state=' + audioEqualizerManager.getContextState() + '), soft reload');
             }
-          })();
-        });
+            await reloadAt();
+          } catch (err) {
+            console.warn('[Audio] Music unpause failed, refreshing stream URL:', err);
+            if (!stillCurrent()) return;
+            try {
+              const refreshed = await resolveFullAudioUrl(track.artist, track.title, track.url, track.id, true);
+              if (!refreshed || !stillCurrent()) {
+                setIsBuffering(false);
+                return;
+              }
+              await reloadAt(refreshed);
+            } catch (_) {
+              setIsBuffering(false);
+            }
+          } finally {
+            isRefreshingSrcRef.current = false;
+            pendingSeekRef.current = null;
+          }
+        })();
       }
     }
   }, [startBackgroundShield, syncToPeers, attemptReconnect]);
