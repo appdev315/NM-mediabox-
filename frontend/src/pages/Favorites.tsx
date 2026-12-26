@@ -447,7 +447,7 @@ export function Favorites() {
                   <h3 className="text-sm font-bold truncate">{norm.title}</h3>
                   {isTrackUnplayable(norm.id) && (
                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-500 dark:text-red-400 font-extrabold flex-shrink-0">
-                      Видео
+                      {t('trackUnavailableBadge') || 'Недоступен'}
                     </span>
                   )}
                 </div>

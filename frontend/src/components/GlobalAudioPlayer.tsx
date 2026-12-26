@@ -164,7 +164,7 @@ export function GlobalAudioPlayer() {
             <span className="truncate">{currentTrack.title}</span>
             {isTrackUnplayable?.(currentTrack.id) && (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-500 dark:text-red-400 font-extrabold flex-shrink-0">
-                Видео
+                {t('trackUnavailableBadge') || 'Недоступен'}
               </span>
             )}
           </div>
@@ -326,7 +326,7 @@ export function GlobalAudioPlayer() {
                   <h1 className="text-2xl font-black truncate" style={{ color: 'var(--text-color)' }}>{currentTrack.title}</h1>
                   {isTrackUnplayable?.(currentTrack.id) && (
                     <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-500 dark:text-red-400 font-extrabold flex-shrink-0">
-                      Видео
+                      {t('trackUnavailableBadge') || 'Недоступен'}
                     </span>
                   )}
                 </div>

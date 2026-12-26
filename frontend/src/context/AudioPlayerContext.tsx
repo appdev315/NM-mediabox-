@@ -149,7 +149,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const isPausedByDeviceRef = useRef(false); // Track if paused by headphone removal or OS audio focus
   const musicRetryTokenRef = useRef<string | null>(null); // Guard against infinite onError re-resolve loops
 
-  // Список ID треков, которые не смогли воспроизвестись (для отображения красного бейджа «Видео»)
+  // Список ID треков, которые не смогли воспроизвестись (для отображения красного бейджа «Недоступен»)
   const [unplayableTrackIds, setUnplayableTrackIds] = useState<Set<string>>(() => {
     try {
       const raw = sessionStorage.getItem('mb_unplayable_tracks');
@@ -161,6 +161,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   const markTrackUnplayable = useCallback((id?: string | number) => {
     if (!id) return;
+    // Офлайн — не «недоступен»: временный сетевой сбой не должен метить трек.
+    // Раньше метки копились за сессию автоскипом по всей очереди и не снимались.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const clean = String(id).replace(/^saavn_/, '');
     setUnplayableTrackIds(prev => {
       if (prev.has(clean)) return prev;
@@ -178,6 +181,35 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const clean = String(id).replace(/^saavn_/, '');
     return unplayableTrackIds.has(clean);
   }, [unplayableTrackIds]);
+
+  // Снятие метки при успешном воспроизведении: трек, сыгравший хотя бы раз
+  // в этой сессии, больше не «недоступен» (раньше метки жили до закрытия вкладки).
+  const clearTrackUnplayable = useCallback((id?: string | number) => {
+    if (!id) return;
+    const clean = String(id).replace(/^saavn_/, '');
+    setUnplayableTrackIds(prev => {
+      if (!prev.has(clean)) return prev;
+      const next = new Set(prev);
+      next.delete(clean);
+      try {
+        sessionStorage.setItem('mb_unplayable_tracks', JSON.stringify(Array.from(next)));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
+  // Восстановление сети снимает все метки от временных сбоев одним махом.
+  useEffect(() => {
+    const handleOnline = () => {
+      setUnplayableTrackIds(prev => {
+        if (prev.size === 0) return prev;
+        try { sessionStorage.removeItem('mb_unplayable_tracks'); } catch (_) {}
+        return new Set();
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   // Forward ref for nextTrack to allow auto-skip invocation from resolver & error handlers
   const nextTrackRef = useRef<() => void>(() => {});
@@ -1410,6 +1442,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       stalledCountRef.current = 0;
       clearAutoSkipTimer();
       consecutiveSkipsRef.current = 0;
+      clearTrackUnplayable(currentTrackRef.current?.id);
       try {
         audioEqualizerManager.reapplySettings();
       } catch (_) {}
@@ -1630,7 +1663,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
       }
     };
-  }, [currentTrack, attemptReconnect, togglePlayPause, nextTrack]);
+  }, [currentTrack, attemptReconnect, togglePlayPause, nextTrack, clearTrackUnplayable]);
 
   const contextValue = useMemo(() => ({
     currentTrack,

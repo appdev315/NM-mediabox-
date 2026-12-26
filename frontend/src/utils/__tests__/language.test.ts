@@ -56,9 +56,9 @@ describe('Localization & Language Dictionaries Contract', () => {
     }
   });
 
-  it('should have 271 keys synchronized across all 6 locales without missing entries', () => {
+  it('should have 272 keys synchronized across all 6 locales without missing entries', () => {
     const enKeys = Object.keys(enDict);
-    expect(enKeys).toHaveLength(271);
+    expect(enKeys).toHaveLength(272);
     const all = [
       { name: 'ru-RU', dict: ruDict },
       { name: 'en-US', dict: enDict },
@@ -68,7 +68,7 @@ describe('Localization & Language Dictionaries Contract', () => {
       { name: 'fr-FR', dict: frDict },
     ];
     for (const { name, dict } of all) {
-      expect(Object.keys(dict)).toHaveLength(271);
+      expect(Object.keys(dict)).toHaveLength(272);
       for (const k of enKeys) {
         expect((dict as any)[k], `Missing key ${k} in ${name}`).toBeDefined();
         expect(typeof (dict as any)[k]).toBe('string');
