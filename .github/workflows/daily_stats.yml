@@ -69,20 +69,33 @@ jobs:
           done < <(echo "$ANA_BODY" | jq -c '.byCountry[]?' | head -5)
           [ -z "$COUNTRIES_BLOCK" ] && COUNTRIES_BLOCK="\n  Нет данных"
 
-          # Top content (HTML-escaped titles to prevent Telegram 400 errors)
+          # Топ-5 тайтлов по каждой категории + общее количество (byType).
+          # Типы вне списка (adult_catalog и пр.) — только общее количество.
           CONTENT_BLOCK=""
-          IDX=1
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            TITLE=$(echo "$line" | jq -r '.title' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-            TYPE=$(echo "$line" | jq -r '.type')
-            OPENS=$(echo "$line" | jq -r '.opens')
-            CONTENT_BLOCK="${CONTENT_BLOCK}\n  ${IDX}. ${TITLE} (${TYPE}) — ${OPENS}"
-            IDX=$((IDX+1))
-          done < <(echo "$ANA_BODY" | jq -c '.topContent[]?' | head -6)
-          [ -z "$CONTENT_BLOCK" ] && CONTENT_BLOCK="\n  Нет данных"
+          add_top5() {
+            local TYPE=$1 LABEL=$2
+            local TOTAL=$(echo "$ANA_BODY" | jq -r --arg t "$TYPE" '([.byType[]? | select(.type==$t) | .count] | add) // 0')
+            CONTENT_BLOCK="${CONTENT_BLOCK}\n${LABEL} — всего: ${TOTAL}"
+            local IDX=1
+            while IFS= read -r line; do
+              [ -z "$line" ] && continue
+              local TITLE=$(echo "$line" | jq -r '.title' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+              local OPENS=$(echo "$line" | jq -r '.opens')
+              CONTENT_BLOCK="${CONTENT_BLOCK}\n  ${IDX}. ${TITLE} — ${OPENS}"
+              IDX=$((IDX+1))
+            done < <(echo "$ANA_BODY" | jq -c --arg t "$TYPE" '.topContentByType[$t][]?')
+            if [ "$IDX" -eq 1 ]; then
+              CONTENT_BLOCK="${CONTENT_BLOCK}\n  Нет данных"
+            fi
+          }
+          add_top5 "movie" "🎬 <b>Фильмы</b>"
+          add_top5 "series" "📺 <b>Сериалы</b>"
+          add_top5 "adult" "🍓 <b>18+</b>"
+          add_top5 "music" "🎵 <b>Музыка</b>"
+          OTHER_TOTAL=$(echo "$ANA_BODY" | jq -r '[.byType[]? | select(.type!="movie" and .type!="series" and .type!="adult" and .type!="music") | .count] | add // 0')
+          CONTENT_BLOCK="${CONTENT_BLOCK}\n📂 <b>Прочее (каталог 18+ и др.)</b> — всего: ${OTHER_TOTAL}"
 
-          ANALYTICS_BLOCK="\n\n📈 <b>Посетители — Cloudflare (24 часа):</b>\n👥 Активных: ${ACTIVE} | 📱 Сессий: ${SESSIONS} | 🆕 Новых: ${NEW_USERS}\n\n🌍 <b>Страны входа:</b>${COUNTRIES_BLOCK}\n\n🎬 <b>Топ контента:</b>${CONTENT_BLOCK}"
+          ANALYTICS_BLOCK="\n\n📈 <b>Посетители — Cloudflare (24 часа):</b>\n👥 Активных: ${ACTIVE} | 📱 Сессий: ${SESSIONS} | 🆕 Новых: ${NEW_USERS}\n\n🌍 <b>Страны входа:</b>${COUNTRIES_BLOCK}\n\n🎬 <b>Топ контента по категориям:</b>${CONTENT_BLOCK}"
 
           echo "ANALYTICS_BLOCK<<EOF" >> $GITHUB_ENV
           echo -e "$ANALYTICS_BLOCK" >> $GITHUB_ENV

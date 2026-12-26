@@ -178,6 +178,20 @@ const handleStats = async (c: any) => {
        GROUP BY item_type ORDER BY cnt DESC`
     ).bind(`-${since} hours`).all();
 
+    // Топ-5 тайтлов отдельно по каждой категории: общий топ забивался
+    // adult_catalog-листаниями, и фильмы/сериалы в него не попадали.
+    // Категории вне списка (adult_catalog и пр.) отчёт показывает только количеством из byType.
+    const TOP_TYPES = ['movie', 'series', 'adult', 'music'];
+    const topContentByType: Record<string, any[]> = {};
+    for (const tp of TOP_TYPES) {
+      const res = await c.env.DB.prepare(
+        `SELECT item_title, COUNT(*) as opens FROM analytics_events
+         WHERE event_type = 'open' AND item_type = ? AND item_title IS NOT NULL AND item_title != '' AND ts >= datetime('now', ?)
+         GROUP BY item_title ORDER BY opens DESC LIMIT 5`
+      ).bind(tp, `-${since} hours`).all();
+      topContentByType[tp] = (res.results || []).map((r: any) => ({ title: r.item_title, opens: r.opens }));
+    }
+
     const donorRow = await c.env.DB.prepare(
       `SELECT 
          COUNT(*) as total,
@@ -261,6 +275,7 @@ const handleStats = async (c: any) => {
         users: r.users
       })),
       topContent: (topContent.results || []).map((r: any) => ({ title: r.item_title, type: r.item_type, opens: r.opens })),
+      topContentByType,
       byType: (byType.results || []).map((r: any) => ({ type: r.item_type, count: r.cnt }))
     });
   } catch (e) {
