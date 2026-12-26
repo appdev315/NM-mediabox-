@@ -61,8 +61,9 @@ export const HomeStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const setActiveTab = useCallback((tab: TabType) => {
     setActiveTabState(tab);
     setPage(1);
-    setItems([]);
-    setHomeSections([]);
+    // Секции/items НЕ очищаем синхронно: предыдущий контент остаётся на экране,
+    // пока Home не подставит кэш/свежие данные нового таба. Синхронная очистка
+    // давала blank-flash и teardown/rebuild ~96 карточек по каждому клику.
     setSelectedGenreState('');
     setSearchQueryState('');
     setIsSearchingState(false);
@@ -73,8 +74,7 @@ export const HomeStateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const setSelectedGenre = useCallback((genre: string) => {
     setSelectedGenreState(genre);
     setPage(1);
-    setItems([]);
-    setHomeSections([]);
+    // Без синхронной очистки items/sections — см. комментарий у setActiveTab.
     scrollYRef.current = 0;
   }, []);
 

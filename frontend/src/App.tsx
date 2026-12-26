@@ -4,6 +4,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { WebApp } from './telegram';
 import { useLanguage } from './context/LanguageContext';
 import { triggerViewportExpand } from './hooks/useViewportExpand';
+import { isDataSaverMode } from './hooks/useApi';
 
 import { GlobalAudioPlayer } from './components/GlobalAudioPlayer';
 import { AudioPlayerProvider } from './context/AudioPlayerContext';
@@ -130,7 +131,7 @@ function BottomNav({ isAdultApp = false }: { isAdultApp?: boolean }) {
         if (!isHome) navigate('/');
         setActiveTab('movie');
         setIsSearchOpen(false);
-        if (isHome) window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (isHome) window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
     {
@@ -147,7 +148,7 @@ function BottomNav({ isAdultApp = false }: { isAdultApp?: boolean }) {
         if (!isHome) navigate('/');
         setActiveTab('series');
         setIsSearchOpen(false);
-        if (isHome) window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (isHome) window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
     {
@@ -524,6 +525,31 @@ export default function App() {
     c?.addEventListener?.('change', syncPerfProfile);
     return () => c?.removeEventListener?.('change', syncPerfProfile);
   }, []);
+
+  // Прогрев ТВ-чанков на idle: первый тап по «ТВ» иначе платит скачивание и парсинг
+  // tvSchedule (~364 КБ) в момент клика. На saveData/2g и в Adult-приложении пропускаем.
+  useEffect(() => {
+    if (isAdultApp || isDataSaverMode()) return;
+    let idleId: number | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const warm = () => {
+      void Promise.allSettled([
+        import('./pages/MediaBoxTv'),
+        import('./utils/tvSchedule'),
+        import('./components/MediaBoxTvPlayer'),
+      ]);
+    };
+    const w = window as any;
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(warm, { timeout: 4000 });
+    } else {
+      timeoutId = setTimeout(warm, 1500);
+    }
+    return () => {
+      if (idleId !== undefined && typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(idleId);
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+    };
+  }, [isAdultApp]);
 
   return (
     <ErrorBoundary>

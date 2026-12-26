@@ -88,10 +88,13 @@ async function initIndexedDBCache(): Promise<void> {
     request.onsuccess = (event: any) => {
       const cursor = event.target.result as IDBCursorWithValue;
       if (cursor && loadedCount < 200) {
-        const key = cursor.key as string;
+        // Курсор по индексу: cursor.key — это ключ индекса (числовой updatedAt),
+        // а строковый ключ стора — только в primaryKey. Использование key роняло
+        // гидрацию TypeError ('includes is not a function') на первом же элементе.
+        const key = cursor.primaryKey as string;
         const entry = cursor.value as CacheEntry<any>;
         // Негативные маркеры блокировки треков удаляем на старте: временные ошибки не должны отравлять сессию
-        if (key && key.includes('neg_resolved_')) {
+        if (typeof key === 'string' && key.includes('neg_resolved_')) {
           try { cursor.delete(); } catch (_) {}
         } else if (entry && isExpired(entry.expiry, now)) {
           try { cursor.delete(); } catch (_) {}

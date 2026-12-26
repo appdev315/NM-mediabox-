@@ -153,9 +153,11 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
     // Для ТВ-эфира (isTv = true) передаем параметры time=<секунды> и t=<секунды> напрямую в URL:
     // Серверный рендерер Liftw (embed.liftw.ws) инициализирует opts.time = <time>, а клиентский
     // ProgressTracker (player-venom) парсит URL-параметр t=<секунды>, гарантируя запуск с точного момента.
-    // Исключаем хэш #t= и сторонние start=, вызывавшие дедлок буфера HLS донора.
+    // Фрагмент #t= добавлен и в ТВ-режим: Safari с native HLS применяет media-fragment seek
+    // там, где игнорирует программные установки currentTime/startPosition донора.
+    // Tracker донора читает только search-параметры — фрагмент его не ломает.
     const timeParams = startSec > 5
-      ? (isTv ? `&start=${startSec}&time=${startSec}&t=${startSec}` : `&start=${startSec}&time=${startSec}&t=${startSec}&timecode=${startSec}#t=${startSec}`)
+      ? (isTv ? `&start=${startSec}&time=${startSec}&t=${startSec}#t=${startSec}` : `&start=${startSec}&time=${startSec}&t=${startSec}&timecode=${startSec}#t=${startSec}`)
       : '';
     const startParams = `&autoplay=1&autoPlay=1${timeParams}${langParams}`;
     if (cleanUrl.includes('?')) {

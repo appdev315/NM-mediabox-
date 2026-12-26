@@ -145,8 +145,13 @@ export function MediaBoxTvPlayer({
   // Метка времени последней синхронизации эфира (защита от частых сиков)
   const lastLiveSyncSeekRef = useRef<number>(Date.now());
   // Счётчик ресинков watchdog в рамках текущего тайтла: анти-луп против донора,
-  // который повторно игнорирует time-параметры при рестарте (максимум 3 попытки на тайтл)
+  // который повторно игнорирует time-параметры при рестарте (максимум 1 перезагрузка:
+  // вторая с тем же результатом лишь дёргает картинку, не приближая к эфирной точке)
   const resyncAttemptsRef = useRef(0);
+  // Признак «донор не применяет стартовую позицию вообще» (Safari native HLS):
+  // после перезагрузки позиция всё ещё у нуля при большой живой точке.
+  // Дальнейшие перезагрузки в этом тайтле запрещены — эфир идёт с нуля без сбросов.
+  const seekIneffectiveRef = useRef(false);
   // Актуальный эфирный таймкод слота: читается в handleTriggerPlay для
   // ручного seek-рукопожатия при запуске эфира по тапу
   const broadcastTimecodeRef = useRef(0);
@@ -250,6 +255,7 @@ export function MediaBoxTvPlayer({
     lastLiveSyncSeekRef.current = Date.now();
     // Новый тайтл — новая квота ресинков watchdog
     resyncAttemptsRef.current = 0;
+    seekIneffectiveRef.current = false;
     setIframeUrl(null);
   }, [channel.id, scheduleState.currentItem.id, scheduleState.currentItem.season, scheduleState.currentItem.episode]);
 
@@ -526,6 +532,7 @@ export function MediaBoxTvPlayer({
     }
     actualDurationRef.current = null;
     resyncAttemptsRef.current = 0;
+    seekIneffectiveRef.current = false;
     initialSeekConfirmedRef.current = false;
     livePlayStartAtRef.current = 0;
   }, [getEffectiveSchedule]);
@@ -733,6 +740,12 @@ export function MediaBoxTvPlayer({
             }
             // Дрейф позиции донора от эфира: > 0 — стрим отстаёт от сетки, < 0 — опережает
             const driftSec = currentLiveSec - rawPos;
+            // Детект неэффективного seek: после единственной перезагрузки донор всё равно
+            // у нуля при большой живой точке — дальнейшие перезагрузки только сбрасывают
+            // воспроизведение, не приближая к эфиру. Прекращаем дёргать плеер на этом тайтле.
+            if (resyncAttemptsRef.current >= 1 && rawPos < 60 && currentLiveSec > 300) {
+              seekIneffectiveRef.current = true;
+            }
             // Свежий слот (эфир начался < 60 сек назад) законно играет с нуля — дрейф не лечим
             const isFreshSlotStart = currentLiveSec <= 60;
             // Warm-up период старта: в первые 10 секунд воспроизведения или пока донор
@@ -746,7 +759,7 @@ export function MediaBoxTvPlayer({
               isLivePlayingRef.current &&
               !isWarmupPhase &&
               !isFreshSlotStart &&
-              resyncAttemptsRef.current < 3 &&
+              resyncAttemptsRef.current < 1 && !seekIneffectiveRef.current &&
               Date.now() - lastLiveSyncSeekRef.current > 10000 &&
               // Отставание либо опережение эфира больше допустимого порога дрейфа
               Math.abs(driftSec) >= 45;
