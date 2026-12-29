@@ -188,3 +188,98 @@ export function pickBestTmdbMatch<T extends {
   return highestScore >= 30 ? bestItem : null;
 }
 
+/**
+ * Встроенные браузеры Smart TV (Samsung Tizen, LG webOS и т.п.): слабый
+ * декодер и маленький лимит MSE-буфера при десктопной ширине экрана.
+ * Обычные критерии слабости (hardwareConcurrency/deviceMemory) их не ловят:
+ * ядра у ТВ-SoC часто 4, а deviceMemory не отдаётся вовсе.
+ */
+export function isSmartTvBrowser(ua?: string): boolean {
+  const s = ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  return /tizen|webos|smarttv|smart-tv|samsungbrowser|hbbtv|crkey|vizio|netcast|googletv|android tv|bravia/i.test(s);
+}
+
+/**
+ * Потолок качества для ТВ-браузера: 360p при его наличии (существенно мягче
+ * 144p/240p, но декодируется в реальном времени), иначе минимальное из списка.
+ */
+export function pickForcedTvQuality(qualities: string[]): string | null {
+  if (!Array.isArray(qualities) || qualities.length === 0) return null;
+  const numeric = qualities
+    .map(q => ({ raw: q, val: parseInt(String(q).match(/\d+/)?.[0] || '', 10) }))
+    .filter(item => Number.isFinite(item.val) && item.val > 0);
+  if (numeric.length === 0) return null;
+  const p360 = numeric.find(item => item.val === 360);
+  if (p360) return p360.raw;
+  numeric.sort((a, b) => a.val - b.val);
+  return numeric[0].raw;
+}
+
+export interface TvQualityLockState {
+  /** Стартовый forced-потолок ТВ (360p либо минимальное из списка). */
+  base: string | null;
+  /** Качество, которое сейчас навязываем донору; ручной выбор его двигает. */
+  allowed: string | null;
+  /** Последнее качество, о котором доложил донор. */
+  current: string | null;
+  /** Первое отклонение от allowed принято как ручной выбор в UI донора. */
+  manualAdopted: boolean;
+  /** После stall на повышенном качестве отклонения больше не принимаются. */
+  hardLocked: boolean;
+}
+
+export const initialTvQualityLockState = (): TvQualityLockState => ({
+  base: null,
+  allowed: null,
+  current: null,
+  manualAdopted: false,
+  hardLocked: false,
+});
+
+function qualityNumber(value: string | null): number {
+  const match = value?.match(/\d+/);
+  return match ? parseInt(match[0], 10) : 0;
+}
+
+/**
+ * Родитель не отличает ручной выбор в шестерёнке донора от первого шага ABR:
+ * оба приходят событием setting с новым значением. Поэтому первое отклонение
+ * от allowed принимаем как ручное (движем allowed, донора не дёргаем), а все
+ * следующие отклонения возвращаем к allowed. Если выбранное качество встанет
+ * (см. tvQualityOnStall) — будет жёсткий откат к base до конца тайтла.
+ */
+export function tvQualityOnSetting(
+  state: TvQualityLockState,
+  value: string
+): { state: TvQualityLockState; shouldForce: boolean } {
+  const current = value;
+  if (!state.allowed || value === state.allowed) {
+    return { state: { ...state, current }, shouldForce: false };
+  }
+  if (!state.manualAdopted && !state.hardLocked) {
+    return {
+      state: { ...state, current, allowed: value, manualAdopted: true },
+      shouldForce: false,
+    };
+  }
+  return { state: { ...state, current }, shouldForce: true };
+}
+
+/**
+ * Пауза/stall на повышенном (выше base) качестве: ТВ-декодер не тянет —
+ * откат allowed к base и hardLocked до конца фильма/серии.
+ * На качестве не выше base — просто переподтверждаем allowed.
+ */
+export function tvQualityOnStall(
+  state: TvQualityLockState
+): { state: TvQualityLockState; shouldForce: boolean } {
+  if (!state.allowed) return { state, shouldForce: false };
+  if (state.base && qualityNumber(state.allowed) > qualityNumber(state.base)) {
+    return {
+      state: { ...state, allowed: state.base, hardLocked: true },
+      shouldForce: true,
+    };
+  }
+  return { state, shouldForce: true };
+}
+

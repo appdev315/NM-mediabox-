@@ -29,6 +29,7 @@ import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { FloatingTitle } from './components/FloatingTitle';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { trackVisit } from './utils/analytics';
+import { isSmartTvBrowser } from './utils/mediaUtils';
 import { AdultAdManager } from './components/AdultAdManager';
 
 function NetworkBanner() {
@@ -524,7 +525,10 @@ export default function App() {
         const slowNet = !!c && (c.saveData || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
         const weakCpu = (navigator.hardwareConcurrency || 8) <= 2 || ((navigator as any).deviceMemory || 8) <= 2;
         const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        document.documentElement.classList.toggle('perf-low', !!(slowNet || weakCpu || reduced));
+        // ТВ-браузер: perf-low задан pre-paint в index.html, здесь не снимаем,
+        // иначе toggle по network/cpu вернёт backdrop-blur уже после старта.
+        const isTvBrowser = isSmartTvBrowser();
+        document.documentElement.classList.toggle('perf-low', !!(slowNet || weakCpu || reduced || isTvBrowser));
       } catch (_) {}
     };
     syncPerfProfile();

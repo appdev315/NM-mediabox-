@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { WebApp } from '../telegram';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  isSmartTvBrowser,
+  pickForcedTvQuality,
+  initialTvQualityLockState,
+  tvQualityOnSetting,
+  tvQualityOnStall,
+  type TvQualityLockState,
+} from '../utils/mediaUtils';
 
 export interface TargetEpisode {
   season: string;
@@ -77,6 +85,15 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
   const mirrorAttemptsRef = useRef(0);
   // Флаг принудительной установки минимального стартового качества для предотвращения зависания при медленном интернете
   const hasSetInitialQualityRef = useRef(false);
+  // ТВ-браузер (не путать с пропом isTv — это режим эфира): стартового низкого
+  // качества мало — ABR донора поднимает битрейт до 1080p, ТВ-декодер не тянет,
+  // MSE-буфер сбрасывается и плеер встаёт на паузу. Держим потолок качества
+  // (tvQualityOnSetting/tvQualityOnStall в mediaUtils): первое отклонение
+  // принято как ручной выбор в UI донора, дальнейшие отклонения возвращаем,
+  // а stall на повышенном качестве — жёсткий откат к base до конца тайтла.
+  const isTvBrowser = useMemo(() => !isTv && isSmartTvBrowser(), [isTv]);
+  const tvQualityRef = useRef<TvQualityLockState>(initialTvQualityLockState());
+  const lastForcedQualityAtRef = useRef(0);
   // Флаг однократного стартового сика: предотвращает сброс HLS-буфера при повторных play-событиях
   const hasSentInitialSeekRef = useRef(false);
   useEffect(() => {
@@ -84,6 +101,8 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
     mirrorAttemptsRef.current = 0;
     hasSetInitialQualityRef.current = false;
     hasSentInitialSeekRef.current = false;
+    tvQualityRef.current = initialTvQualityLockState();
+    lastForcedQualityAtRef.current = 0;
   }, [iframeUrl, mirrors, targetEpisode?.season, targetEpisode?.episode]);
 
   // Compute full mirror list
@@ -263,6 +282,23 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
     } catch (_) {}
   }, [language, isTv]);
 
+  // Навязывание allowed-качества донору (только ТВ-браузер): кулдаун 1с против
+  // postMessage-лупа, если донор игнорирует команду и снова шлёт апгрейд.
+  const forceTvQuality = useCallback(() => {
+    const forced = tvQualityRef.current.allowed;
+    if (!isTvBrowser || !forced) return;
+    const now = Date.now();
+    if (now - lastForcedQualityAtRef.current < 1000) return;
+    lastForcedQualityAtRef.current = now;
+    tvQualityRef.current = { ...tvQualityRef.current, current: forced };
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { req: 'setting set', key: 'quality', value: forced },
+        '*'
+      );
+    } catch (_) {}
+  }, [isTvBrowser]);
+
   // Listen for episode changes and player events inside embedded player
   useEffect(() => {
     const handlePlayerMessage = (event: MessageEvent) => {
@@ -310,11 +346,52 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
         }
         // Обработка списка качеств от плеера Liftw ('setting ls') для выбора минимального на старте (в режиме фильма)
         if (!isTv && data.event === 'setting ls' && data.key === 'quality' && Array.isArray(data.ls)) {
-          if (!hasSetInitialQualityRef.current && data.ls.length > 0) {
+          if (isTvBrowser) {
+            // ТВ-браузер: фиксируем base-потолок (360p, иначе минимальное).
+            // Если пользователь уже выбрал качество вручную (manualAdopted),
+            // повторные ls не должны его сбрасывать.
+            const base = pickForcedTvQuality(data.ls);
+            const lock = tvQualityRef.current;
+            if (base && base !== lock.base) {
+              tvQualityRef.current = {
+                ...lock,
+                base,
+                allowed: lock.manualAdopted ? lock.allowed : base,
+                current: lock.manualAdopted ? lock.current : base,
+              };
+              if (!lock.manualAdopted) {
+                lastForcedQualityAtRef.current = 0;
+                hasSetInitialQualityRef.current = true;
+                forceTvQuality();
+              }
+            }
+          } else if (!hasSetInitialQualityRef.current && data.ls.length > 0) {
             const minQuality = findLowestQuality(data.ls);
             if (minQuality && iframeRef.current?.contentWindow) {
               hasSetInitialQualityRef.current = true;
               iframeRef.current.contentWindow.postMessage({ req: 'setting set', key: 'quality', value: minQuality }, '*');
+            }
+          }
+        }
+        // ТВ-браузер: потолок качества с ручным оверрайдом (mediaUtils).
+        // Ручную паузу не трогаем (play не шлём): при pause/waiting/stalled
+        // tvQualityOnStall либо переподтверждает allowed, либо (stall на
+        // повышенном качестве) откатывает к base и лочит до конца тайтла.
+        if (!isTv && isTvBrowser) {
+          if (data.event === 'setting' && data.key === 'quality' && typeof data.value === 'string') {
+            const res = tvQualityOnSetting(tvQualityRef.current, data.value);
+            tvQualityRef.current = res.state;
+            if (res.shouldForce) forceTvQuality();
+          }
+          if (data.event === 'pause' || data.type === 'pause' || data.status === 'pause'
+            || data.event === 'waiting' || data.event === 'stalled') {
+            const before = tvQualityRef.current.allowed;
+            const res = tvQualityOnStall(tvQualityRef.current);
+            tvQualityRef.current = res.state;
+            if (res.shouldForce) {
+              // Allowed упал к base — не даём кулдауну съесть именно этот откат.
+              if (res.state.allowed !== before) lastForcedQualityAtRef.current = 0;
+              forceTvQuality();
             }
           }
         }
@@ -346,7 +423,7 @@ export function Player({ iframeUrl, mirrors, initialTimecode, onReady, targetEpi
         fallbackNavTimerRef.current = null;
       }
     };
-  }, [onEpisodeChange, targetEpisode?.season, targetEpisode?.episode, sendPlayCommands]);
+  }, [onEpisodeChange, targetEpisode?.season, targetEpisode?.episode, sendPlayCommands, forceTvQuality, isTvBrowser]);
 
   // Single trigger: command episode switch with fast-path + verified fallback
   const lastTargetTokenRef = useRef<number | null>(null);

@@ -23,7 +23,8 @@
         var slowNet = !!c && (c.saveData || c.effectiveType === 'slow-2g' || c.effectiveType === '2g' || c.effectiveType === '3g');
         var weakCpu = (navigator.hardwareConcurrency || 8) <= 2 || ((navigator.deviceMemory || 8) <= 2);
         var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (slowNet || weakCpu || reduced) document.documentElement.classList.add('perf-low');
+        var isTvBrowser = /tizen|webos|smarttv|smart-tv|samsungbrowser|hbbtv|crkey|vizio|netcast|googletv|android tv|bravia/i.test(navigator.userAgent || '');
+        if (slowNet || weakCpu || reduced || isTvBrowser) document.documentElement.classList.add('perf-low');
       } catch (e) {}
       // Telegram WebApp script only inside Telegram (tgWebApp* params / Telegram UA / referrer):
       // saves the external download on plain browser & PWA launches. document.write during
